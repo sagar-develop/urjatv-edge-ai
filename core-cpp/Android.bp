@@ -1,0 +1,22 @@
+// Dual-Build AOSP Soong recipe for core-cpp (mirrors CMakeLists.txt for Android Studio NDK)
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+cc_library_static {
+    name: "liburjatv_core",
+    vendor_available: true,
+    srcs: [
+        "src/LinuxKernelSampler.cpp",
+        "src/Int8TinyMlScorer.cpp",
+        "src/OtlpWireEncoder.cpp",
+    ],
+    export_include_dirs: ["include"],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-O3",
+        "-std=c++17",
+    ],
+}

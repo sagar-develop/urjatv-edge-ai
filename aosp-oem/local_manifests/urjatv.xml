@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Drop into <aosp>/.repo/local_manifests/urjatv.xml then run `repo sync && m urjatvd` -->
+<manifest>
+  <remote name="github" fetch="https://github.com/" />
+  <project path="vendor/urjalabs/tv/edgeai"
+           name="sagar-develop/urjatv-edge-ai"
+           remote="github"
+           revision="main" />
+</manifest>

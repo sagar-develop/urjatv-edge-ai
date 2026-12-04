@@ -1,0 +1,21 @@
+# Enforcing SELinux policy for /vendor/bin/hw/urjatvd (CTS neverallow compliant: zero network sockets!)
+type hal_urjatv_telemetry, domain;
+type hal_urjatv_telemetry_exec, exec_type, vendor_file_type, file_type;
+type hal_urjatv_telemetry_service, service_manager_type, vendor_service;
+
+init_daemon_domain(hal_urjatv_telemetry)
+binder_use(hal_urjatv_telemetry)
+binder_call(hal_urjatv_telemetry, priv_app)
+binder_call(priv_app, hal_urjatv_telemetry)
+add_service(hal_urjatv_telemetry, hal_urjatv_telemetry_service)
+
+# Strictly read-only access to Linux kernel health interfaces
+allow hal_urjatv_telemetry proc_meminfo:file r_file_perms;
+allow hal_urjatv_telemetry proc_stat:file r_file_perms;
+allow hal_urjatv_telemetry sysfs_thermal:dir r_dir_perms;
+allow hal_urjatv_telemetry sysfs_thermal:file r_file_perms;
+allow hal_urjatv_telemetry kmsg_device:chr_file { open read getattr };
+allow hal_urjatv_telemetry kernel:system syslog_read;
+
+# Allow allocating and passing read-only ashmem ring-buffer FDs to priv_app
+allow priv_app hal_urjatv_telemetry:fd use;

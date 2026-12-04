@@ -1,0 +1,45 @@
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+aidl_interface {
+    name: "vendor.urjalabs.tv.telemetry",
+    vendor_available: true,
+    srcs: ["aidl/**/*.aidl"],
+    stability: "vintf",
+    backend: {
+        cpp: {
+            enabled: false,
+        },
+        java: {
+            sdk_version: "module_current",
+        },
+        ndk: {
+            enabled: true,
+        },
+    },
+    unstable: true,
+}
+
+cc_binary {
+    name: "urjatvd",
+    vendor: true,
+    relative_install_path: "hw",
+    init_rc: ["init/urjatvd.rc"],
+    vintf_fragments: ["vintf/manifest_urjatv.xml"],
+    srcs: ["daemon/UrjaTvHalDaemon.cpp"],
+    static_libs: ["liburjatv_core"],
+    shared_libs: [
+        "libandroid",
+        "libbase",
+        "libbinder_ndk",
+        "liblog",
+        "vendor.urjalabs.tv.telemetry-V1-ndk",
+    ],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-std=c++17",
+    ],
+}

@@ -1,0 +1,6 @@
+service vendor.urjatvd /vendor/bin/hw/urjatvd
+    class hal
+    user system
+    group system readproc
+    oom_score_adj -1000
+    task_profiles ServiceCapacityLow
