@@ -30,7 +30,6 @@ cc_binary {
     srcs: ["daemon/UrjaTvHalDaemon.cpp"],
     static_libs: ["liburjatv_core"],
     shared_libs: [
-        "libandroid",
         "libbase",
         "libbinder_ndk",
         "liblog",

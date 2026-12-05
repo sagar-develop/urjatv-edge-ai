@@ -1,6 +1,5 @@
 package vendor.urjalabs.tv.telemetry;
 
-import android.os.ParcelFileDescriptor;
 import vendor.urjalabs.tv.telemetry.ITvAnomalyListener;
 
 @VintfStability
@@ -13,4 +12,10 @@ interface ITvTelemetry {
 
     /** Sets live fault-injection bitmask (0 = normal, 1 = wifi, 2 = leak, 4 = hdcp, 8 = thermal). */
     void setFaultSimulationMask(int mask);
+
+    /** Returns the Linux PID of /vendor/bin/hw/urjatvd for diagnostics verification. */
+    int getDaemonPid();
+
+    /** Optional live player pipeline context (ExoPlayer/Media3 buffer, TTFB, drops, HDCP, Wi-Fi). */
+    void pushPlayerContextMetrics(int wifiRssiDbm, int gatewayRttMs, int cdnTtfbMs, int bufferMs, int droppedFrames, int hdcpLevel, int thermalStatus);
 }

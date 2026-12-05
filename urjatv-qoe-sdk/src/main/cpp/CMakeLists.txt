@@ -15,10 +15,13 @@ add_library(urjatv_jni SHARED
 )
 
 find_library(android-lib android)
+find_library(binder-ndk-lib binder_ndk)
 find_library(log-lib log)
 
 target_link_libraries(urjatv_jni PRIVATE
     urjatv_core
     ${android-lib}
+    ${binder-ndk-lib}
     ${log-lib}
+    dl
 )

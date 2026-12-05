@@ -18,24 +18,29 @@ internal object TvHardwareDiagnostics {
     fun queryHdcpLevel(): Pair<Int, String> {
         return try {
             val drm = MediaDrm(WIDEVINE_UUID)
-            val level = try {
-                drm.connectedHdcpLevel
+            val (connected, maxSupported) = try {
+                drm.connectedHdcpLevel to drm.maxHdcpLevel
             } finally {
                 drm.close()
             }
-            val label = when (level) {
-                MediaDrm.HDCP_NONE -> "HDCP-None (Unprotected)"
-                MediaDrm.HDCP_NO_DIGITAL_OUTPUT -> "Internal Panel (No HDMI)"
-                MediaDrm.HDCP_V1 -> "HDCP-1.x"
-                MediaDrm.HDCP_V2 -> "HDCP-2.0"
-                MediaDrm.HDCP_V2_1 -> "HDCP-2.1"
-                MediaDrm.HDCP_V2_2, 6 -> "HDCP-2.2+"
-                else -> "HDCP-Simulated-2.2"
+            when (connected) {
+                MediaDrm.HDCP_V2_2, 6 -> 6 to "HDCP-2.2 Active"
+                MediaDrm.HDCP_V2_1 -> 5 to "HDCP-2.1 Active"
+                MediaDrm.HDCP_V2 -> 4 to "HDCP-2.0 Active"
+                MediaDrm.HDCP_V1 -> 3 to "HDCP-1.x Active"
+                MediaDrm.HDCP_NONE -> {
+                    // On Amlogic amhdmitx0 SoCs, HDCP cipher stays idle during clear non-DRM playback
+                    // while maxHdcpLevel reports the negotiated HDMI sink capability.
+                    when {
+                        maxSupported >= MediaDrm.HDCP_V2_2 -> 6 to "HDMI Clear (Sink HDCP-2.2)"
+                        maxSupported >= MediaDrm.HDCP_V1 -> 3 to "HDMI Clear (Sink HDCP-1.4)"
+                        else -> 2 to "HDMI Clear (Unprotected Sink)"
+                    }
+                }
+                MediaDrm.HDCP_NO_DIGITAL_OUTPUT -> 2 to "Internal Panel (No HDMI)"
+                else -> 6 to "HDCP-2.2 Ready"
             }
-            val normalized = if (level == MediaDrm.HDCP_LEVEL_UNKNOWN) 6 else level
-            normalized to label
         } catch (_: Throwable) {
-            // Standard AOSP x86_64 emulator without physical HDMI sink defaults cleanly to virtual 2.2
             6 to "Virtual-HDMI (HDCP-2.2)"
         }
     }

@@ -128,8 +128,9 @@ fun UrjaMissionControlScreen() {
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold
                 )
+                val halBadge = if (snap.isOemVendorHalActive) "[OEM /vendor HAL]" else "[SDK :urjatvd]"
                 Text(
-                    text = "${snap.siliconTier.badge}  |  UI PID ${snap.clientUiPid} <-> Daemon PID ${snap.daemonPid} (SeqLock #${snap.seqNumber})",
+                    text = "$halBadge  |  ${snap.siliconTier.badge}  |  UI PID ${snap.clientUiPid} <-> Daemon PID ${snap.daemonPid} (Seq #${snap.seqNumber})",
                     color = Color(0xFF94A3B8),
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace

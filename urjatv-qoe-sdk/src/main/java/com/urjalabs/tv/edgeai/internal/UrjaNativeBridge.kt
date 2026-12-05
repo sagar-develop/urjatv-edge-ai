@@ -5,6 +5,17 @@ internal object UrjaNativeBridge {
         System.loadLibrary("urjatv_jni")
     }
 
+    @JvmStatic external fun nativeTryConnectVendorHal(outDaemonPid: IntArray): Int
+    @JvmStatic external fun nativeVendorHalSetFaultMask(mask: Int)
+    @JvmStatic external fun nativeVendorHalPushMetrics(
+        wifiRssiDbm: Int,
+        gatewayRttMs: Int,
+        cdnTtfbMs: Int,
+        bufferMs: Int,
+        droppedFrames: Int,
+        hdcpLevel: Int,
+        thermalStatus: Int
+    )
     @JvmStatic external fun nativeCreateSharedRingFd(): Int
     @JvmStatic external fun nativeSampleAndScoreTick(
         wifiRssiDbm: Int,

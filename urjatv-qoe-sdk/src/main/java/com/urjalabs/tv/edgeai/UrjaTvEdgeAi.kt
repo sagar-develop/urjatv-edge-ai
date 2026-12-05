@@ -74,6 +74,7 @@ class UrjaTvEdgeAi private constructor(
     private val previousLmkdExit = TvHardwareDiagnostics.checkPreviousLmkdExit(appContext)
 
     private var daemonProxy: IUrjaTelemetryDaemon? = null
+    private var usingVendorHal: Boolean = false
     private var ringPfd: ParcelFileDescriptor? = null
     private var ringHandle: Long = 0L
     private var pollJob: Job? = null
@@ -175,8 +176,22 @@ class UrjaTvEdgeAi private constructor(
 
     private fun start() {
         exoPlayer.addAnalyticsListener(analyticsListener)
-        val intent = Intent(appContext, UrjaDaemonService::class.java)
-        appContext.bindService(intent, connection, Context.BIND_AUTO_CREATE)
+
+        // Auto-discover AOSP /vendor/bin/hw/urjatvd HAL first; fallback to :urjatvd on retail TVs!
+        val outPid = IntArray(1)
+        val vendorFd = UrjaNativeBridge.nativeTryConnectVendorHal(outPid)
+        if (vendorFd >= 0) {
+            usingVendorHal = true
+            val pfd = ParcelFileDescriptor.adoptFd(vendorFd)
+            ringPfd = pfd
+            ringHandle = UrjaNativeBridge.nativeMapReadOnlyRing(pfd.fd)
+            UrjaNativeBridge.nativeVendorHalSetFaultMask(activeFaultMask)
+            Log.i(TAG, "Bound to OEM /vendor HAL urjatvd (PID=${outPid[0]}) via zero-copy ashmem")
+        } else {
+            usingVendorHal = false
+            val intent = Intent(appContext, UrjaDaemonService::class.java)
+            appContext.bindService(intent, connection, Context.BIND_AUTO_CREATE)
+        }
 
         pollJob = scope.launch {
             val floats = FloatArray(5)
@@ -188,10 +203,17 @@ class UrjaTvEdgeAi private constructor(
                 val rssi = TvHardwareDiagnostics.queryWifiRssiDbm(appContext)
 
                 try {
-                    daemonProxy?.pushAppContextMetrics(
-                        rssi, 6, latestCdnTtfbMs, bufMs,
-                        cumulativeDroppedFrames, hdcpCode, thermCode
-                    )
+                    if (usingVendorHal) {
+                        UrjaNativeBridge.nativeVendorHalPushMetrics(
+                            rssi, 6, latestCdnTtfbMs, bufMs,
+                            cumulativeDroppedFrames, hdcpCode, thermCode
+                        )
+                    } else {
+                        daemonProxy?.pushAppContextMetrics(
+                            rssi, 6, latestCdnTtfbMs, bufMs,
+                            cumulativeDroppedFrames, hdcpCode, thermCode
+                        )
+                    }
                 } catch (_: Throwable) {}
 
                 val handle = ringHandle
@@ -268,6 +290,7 @@ class UrjaTvEdgeAi private constructor(
                         selfHealActionsCount = selfHealCount,
                         lastLmkdExitDetected = previousLmkdExit,
                         siliconTier = siliconTier,
+                        isOemVendorHalActive = usingVendorHal,
                         activeFaultMask = activeFaultMask,
                         lastOtlpJsonPreview = jsonPreview
                     )
@@ -311,7 +334,11 @@ class UrjaTvEdgeAi private constructor(
     fun setFaultSimulationMask(mask: Int) {
         activeFaultMask = mask
         if (mask == 0) cumulativeDroppedFrames = 0
-        runCatching { daemonProxy?.setFaultMask(mask) }
+        if (usingVendorHal) {
+            UrjaNativeBridge.nativeVendorHalSetFaultMask(mask)
+        } else {
+            runCatching { daemonProxy?.setFaultMask(mask) }
+        }
     }
 
     private fun unmapRing() {
@@ -327,7 +354,9 @@ class UrjaTvEdgeAi private constructor(
         pollJob?.cancel()
         scope.cancel()
         exoPlayer.removeAnalyticsListener(analyticsListener)
-        runCatching { appContext.unbindService(connection) }
+        if (!usingVendorHal) {
+            runCatching { appContext.unbindService(connection) }
+        }
         unmapRing()
     }
 }

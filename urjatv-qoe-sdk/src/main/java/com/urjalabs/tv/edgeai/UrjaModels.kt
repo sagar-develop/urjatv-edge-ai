@@ -50,6 +50,7 @@ data class UrjaTelemetrySnapshot(
     val selfHealActionsCount: Int = 0,
     val lastLmkdExitDetected: Boolean = false,
     val siliconTier: SiliconTier = SiliconTier.TIER1_CPU_NEON_INT8,
+    val isOemVendorHalActive: Boolean = false,
     val activeFaultMask: Int = 0,
     val lastOtlpJsonPreview: String = "{}"
 )

@@ -37,6 +37,7 @@ private:
     float pssHistoryMb_[30]{};
     uint32_t historyCount_ = 0;
     uint32_t historyHead_ = 0;
+    int32_t lastForegroundPid_ = 0;
     int32_t suppressedCount_ = 0;
     float simulatedLeakOffsetMb_ = 0.0f;
 

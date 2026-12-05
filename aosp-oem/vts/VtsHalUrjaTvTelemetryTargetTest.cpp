@@ -21,6 +21,10 @@ protected:
 };
 
 TEST_F(VtsHalUrjaTvTelemetryTest, ZeroCopyAshmemRingBufferReadOnlyAndValid) {
+    int32_t halPid = 0;
+    ASSERT_TRUE(hal_->getDaemonPid(&halPid).isOk());
+    EXPECT_GT(halPid, 1);
+
     ndk::ScopedFileDescriptor fd;
     ASSERT_TRUE(hal_->getSharedRingBufferFd(&fd).isOk());
     ASSERT_GE(fd.get(), 0);

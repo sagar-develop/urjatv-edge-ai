@@ -114,6 +114,13 @@ float Int8TinyMlScorer::computePssSlopeMbPerMin(float latestPssMb) {
 void Int8TinyMlScorer::evaluate(TelemetrySample& s, int32_t faultMask) {
     auto t0 = std::chrono::steady_clock::now();
 
+    // Reset rolling PSS linear-regression window whenever foreground TV app switches (e.g. Launcher -> YouTube)
+    if (s.foregroundPid != lastForegroundPid_) {
+        lastForegroundPid_ = s.foregroundPid;
+        historyCount_ = 0;
+        historyHead_ = 0;
+    }
+
     // Apply interactive fault-injection overlays when triggered from Compose TV Console
     if (faultMask == 0) {
         if (simulatedLeakOffsetMb_ > 0.0f) {
@@ -198,15 +205,15 @@ void Int8TinyMlScorer::evaluate(TelemetrySample& s, int32_t faultMask) {
     } else if (s.socTempCelsius >= 78.0f || s.thermalStatus >= 3) {
         s.rootCauseCode = static_cast<int32_t>(RootCauseCode::SOC_THERMAL_THROTTLE);
         s.anomalyScore = std::max(s.anomalyScore, 0.88f);
-    } else if (s.pssSlopeMbPerMin >= 4.0f || s.memAvailableMb < 160) {
-        s.rootCauseCode = static_cast<int32_t>(RootCauseCode::MEMORY_LEAK_PRESSURE);
-        s.anomalyScore = std::max(s.anomalyScore, 0.87f);
     } else if (s.wifiRssiDbm <= -72 && s.gatewayRttMs >= 80) {
         s.rootCauseCode = static_cast<int32_t>(RootCauseCode::HOME_WIFI_INTERFERENCE);
         s.abrStallRisk5s = std::max(s.abrStallRisk5s, 0.89f);
     } else if (s.cdnTtfbMs >= 650 && s.bufferDurationMs < 8000 && s.gatewayRttMs < 30) {
         s.rootCauseCode = static_cast<int32_t>(RootCauseCode::CDN_OR_DRM_DEGRADATION);
         s.abrStallRisk5s = std::max(s.abrStallRisk5s, 0.83f);
+    } else if (s.memAvailableMb < 220 || (s.pssSlopeMbPerMin >= 10.0f && s.memAvailableMb < 620) || (faultMask & 2)) {
+        s.rootCauseCode = static_cast<int32_t>(RootCauseCode::MEMORY_LEAK_PRESSURE);
+        s.anomalyScore = std::max(s.anomalyScore, 0.87f);
     } else {
         s.rootCauseCode = static_cast<int32_t>(RootCauseCode::NOMINAL);
     }

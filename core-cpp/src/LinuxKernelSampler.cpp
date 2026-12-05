@@ -96,31 +96,69 @@ int32_t LinuxKernelSampler::readProcessPssMb(int32_t targetPid) {
 }
 
 int32_t LinuxKernelSampler::detectForegroundPid() {
-    // In OEM /vendor mode, scans /proc/<pid>/oom_score_adj == 0 (FOREGROUND_APP_ADJ).
-    // Under untrusted_app hidepid=2, falls back cleanly to getpid().
+    // 1. Fast O(1) path on Android OEM /vendor: ActivityManager places the active visible TV app
+    //    into cpuset top-app/cgroup.procs (avoids scanning hundreds of kernel threads in /proc!).
+    const char* kTopAppPaths[] = {
+        "/dev/cpuset/top-app/cgroup.procs",
+        "/sys/fs/cgroup/cpuset/top-app/cgroup.procs"
+    };
+    for (const char* cgPath : kTopAppPaths) {
+        FILE* cg = std::fopen(cgPath, "r");
+        if (!cg) continue;
+        int candidatePid = 0;
+        int bestPid = 0;
+        while (std::fscanf(cg, "%d", &candidatePid) == 1) {
+            if (candidatePid <= 100) continue;
+            char cmdPath[64];
+            std::snprintf(cmdPath, sizeof(cmdPath), "/proc/%d/cmdline", candidatePid);
+            FILE* cf = std::fopen(cmdPath, "r");
+            if (cf) {
+                char cmd[128] = {0};
+                size_t n = std::fread(cmd, 1, sizeof(cmd) - 1, cf);
+                std::fclose(cf);
+                // Match real Android app packages (e.g. com.google.android.youtube.tv), skip surfaceflinger
+                if (n > 0 && cmd[0] != '/' && std::strchr(cmd, '.') != nullptr &&
+                    std::strstr(cmd, "systemui") == nullptr) {
+                    bestPid = candidatePid; // Keep last (most recently promoted top-app PID)
+                }
+            }
+        }
+        std::fclose(cg);
+        if (bestPid > 0) return bestPid;
+    }
+
+    // 2. Fallback scan of /proc/<pid>/oom_score_adj == 0 filtering out kernel threads (empty cmdline)
     DIR* procDir = opendir("/proc");
     if (!procDir) return static_cast<int32_t>(getpid());
 
     int32_t fgPid = static_cast<int32_t>(getpid());
     struct dirent* entry = nullptr;
-    int scanned = 0;
-    while ((entry = readdir(procDir)) != nullptr && scanned < 256) {
+    while ((entry = readdir(procDir)) != nullptr) {
         if (entry->d_name[0] < '1' || entry->d_name[0] > '9') continue;
         int pid = std::atoi(entry->d_name);
-        if (pid <= 1) continue;
-        ++scanned;
+        if (pid <= 300) continue;
 
         char oomPath[64];
         std::snprintf(oomPath, sizeof(oomPath), "/proc/%d/oom_score_adj", pid);
         FILE* fp = std::fopen(oomPath, "r");
         if (!fp) continue;
         int score = 1000;
-        if (std::fscanf(fp, "%d", &score) == 1 && score == 0) {
+        bool isFg = (std::fscanf(fp, "%d", &score) == 1 && score == 0);
+        std::fclose(fp);
+        if (!isFg) continue;
+
+        char cmdPath[64];
+        std::snprintf(cmdPath, sizeof(cmdPath), "/proc/%d/cmdline", pid);
+        FILE* cf = std::fopen(cmdPath, "r");
+        if (!cf) continue;
+        char cmd[128] = {0};
+        size_t n = std::fread(cmd, 1, sizeof(cmd) - 1, cf);
+        std::fclose(cf);
+        if (n > 0 && cmd[0] != '/' && std::strchr(cmd, '.') != nullptr &&
+            std::strstr(cmd, "providers.") == nullptr && std::strstr(cmd, "systemui") == nullptr) {
             fgPid = pid;
-            std::fclose(fp);
             break;
         }
-        std::fclose(fp);
     }
     closedir(procDir);
     return fgPid;
