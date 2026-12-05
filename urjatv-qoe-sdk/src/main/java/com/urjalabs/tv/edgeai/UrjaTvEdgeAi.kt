@@ -39,13 +39,14 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.CopyOnWriteArraySet
 
 /**
  * Public entry point for **UrjaTV-EdgeAI**:
- * 1. Binds to out-of-process `:urjatvd` (or `/vendor/bin/hw/urjatvd` on custom AOSP firmware) and maps
- *    the zero-copy `ashmem` SeqLock ring buffer (`PROT_READ`).
+ * 1. Auto-discovers `/vendor/bin/hw/urjatvd` on OEM Android TV firmware, or falls back to `:urjatvd`
+ *    on retail TVs, mapping the zero-copy `ashmem` SeqLock ring buffer (`PROT_READ`).
  * 2. Hooks [ExoPlayer] + [DefaultTrackSelector] to predict stalls 4–5 seconds ahead and clamp video ABR.
- * 3. Runs preemptive self-healing cache trims + persists filtered OTLP Protobuf snapshots in Circular SQLite.
+ * 3. Delivers Main-Thread event callbacks via [UrjaQoEListener] and reactive [telemetryFlow] snapshots.
  */
 @OptIn(UnstableApi::class)
 class UrjaTvEdgeAi private constructor(
@@ -58,19 +59,24 @@ class UrjaTvEdgeAi private constructor(
         private const val TAG = "UrjaTvEdgeAi"
         private const val PREEMPTIVE_BITRATE_CAP_BPS = 950_000 // ~950 Kbps safe 480p/540p rung
 
+        @JvmStatic
+        @JvmOverloads
         fun attach(
             context: Context,
             exoPlayer: ExoPlayer,
             trackSelector: DefaultTrackSelector,
-            deviceId: String = "STB-${android.os.Build.MODEL.replace(' ', '-')}"
+            deviceId: String = "STB-${android.os.Build.MODEL.replace(' ', '-')}",
+            listener: UrjaQoEListener? = null
         ): UrjaTvEdgeAi {
-            return UrjaTvEdgeAi(context.applicationContext, exoPlayer, trackSelector, deviceId).also {
-                it.start()
+            return UrjaTvEdgeAi(context.applicationContext, exoPlayer, trackSelector, deviceId).also { engine ->
+                if (listener != null) engine.addListener(listener)
+                engine.start()
             }
         }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val listeners = CopyOnWriteArraySet<UrjaQoEListener>()
     private val sqliteStore = CircularTelemetryStore(appContext)
     private val siliconTier = TvHardwareDiagnostics.detectSiliconTier(appContext)
     private val previousLmkdExit = TvHardwareDiagnostics.checkPreviousLmkdExit(appContext)
@@ -101,6 +107,14 @@ class UrjaTvEdgeAi private constructor(
         )
     )
     val telemetryFlow: StateFlow<UrjaTelemetrySnapshot> = _state.asStateFlow()
+
+    fun addListener(listener: UrjaQoEListener) {
+        listeners.add(listener)
+    }
+
+    fun removeListener(listener: UrjaQoEListener) {
+        listeners.remove(listener)
+    }
 
     private val analyticsListener = object : AnalyticsListener {
         override fun onVideoDecoderInitialized(
@@ -145,11 +159,8 @@ class UrjaTvEdgeAi private constructor(
             val bytes = loadEventInfo.bytesLoaded
             if (durMs > 0) {
                 latestCdnTtfbMs = if (bytes < 65_536L) {
-                    // HLS playlist / init header: loadDurationMs reflects true CDN TTFB
                     durMs.coerceAtMost(2000L).toInt()
                 } else {
-                    // Multi-MB video segment: normalize by throughput so a 3MB 1080p chunk
-                    // taking 900ms (~26 Mbps healthy link!) is not mistaken for a 900ms TTFB stall!
                     val throughputKbps = (bytes * 8L) / durMs
                     when {
                         throughputKbps >= 4000L -> 42
@@ -172,6 +183,9 @@ class UrjaTvEdgeAi private constructor(
                     if (resumePos > 0L) exoPlayer.seekTo(resumePos)
                     exoPlayer.playWhenReady = true
                     Log.i(TAG, "STREAM SELF-HEALING RECONNECT: re-prepared ExoPlayer at pos=${resumePos}ms after ${error.errorCodeName}")
+                    listeners.forEach { l ->
+                        runCatching { l.onSelfHealingTriggered(SelfHealAction.EXOPLAYER_STREAM_AUTO_RECONNECT, selfHealCount) }
+                    }
                 }
             }
         }
@@ -206,7 +220,6 @@ class UrjaTvEdgeAi private constructor(
     private fun start() {
         exoPlayer.addAnalyticsListener(analyticsListener)
 
-        // Auto-discover AOSP /vendor/bin/hw/urjatvd HAL first; fallback to :urjatvd on retail TVs!
         val outPid = IntArray(1)
         val vendorFd = UrjaNativeBridge.nativeTryConnectVendorHal(outPid)
         if (vendorFd >= 0) {
@@ -250,8 +263,8 @@ class UrjaTvEdgeAi private constructor(
                     } catch (_: Throwable) {}
                     Triple(h, t, r)
                 }
-                val (hdcpCode, hdcpLabel) = hdcpPair
-                val (thermCode, thermName) = thermPair
+                val (_, hdcpLabel) = hdcpPair
+                val (_, thermName) = thermPair
 
                 val handle = ringHandle
                 if (handle != 0L && UrjaNativeBridge.nativeReadSeqLockSnapshot(handle, floats, longs)) {
@@ -266,20 +279,24 @@ class UrjaTvEdgeAi private constructor(
                     // 1. Preemptive ABR Bitrate Control (4–5s ahead of stall!)
                     applyPreemptiveAbrPolicy(abrRisk, bufMs)
 
-                    // 2. Selective Anomaly Persistence (SQLite + OTLP Protobuf) & Self-Healing
+                    // 2. Selective Anomaly Persistence (SQLite + OTLP Protobuf), Self-Healing & Callbacks
                     var sqliteCount = _state.value.sqliteIncidentCount
                     var protoSize = _state.value.lastProtobufBytes
                     var jsonPreview = _state.value.lastOtlpJsonPreview
+                    var emittedProto: ByteArray? = null
+                    var firedIncidentThisTick = false
                     val nowElapsed = SystemClock.elapsedRealtime()
 
                     if ((anomaly >= 0.75f || abrRisk >= 0.75f) && (nowElapsed - lastIncidentPersistMs >= 2500L)) {
                         lastIncidentPersistMs = nowElapsed
+                        firedIncidentThisTick = true
                         if (rootCause == RootCause.MEMORY_LEAK_PRESSURE) {
                             triggerPreemptiveSelfHealing()
                         }
                         val protoBytes = UrjaNativeBridge.nativeEncodeOtlpProtobuf(handle, deviceId)
                         jsonPreview = UrjaNativeBridge.nativeEncodeOtlpJson(handle, deviceId)
                         if (protoBytes != null) {
+                            emittedProto = protoBytes
                             protoSize = protoBytes.size
                             sqliteCount = sqliteStore.recordIncident(
                                 System.currentTimeMillis(),
@@ -295,7 +312,7 @@ class UrjaTvEdgeAi private constructor(
                     val effectiveHdcpLabel = if (longs[13].toInt() == 1) "HDCP-None (Link Fault!)" else hdcpLabel
                     val effectiveTherm = if (longs[7].toInt() >= 4) "CRITICAL" else thermName
 
-                    _state.value = UrjaTelemetrySnapshot(
+                    val snapshot = UrjaTelemetrySnapshot(
                         seqNumber = longs[0],
                         monotonicTimeMs = longs[1],
                         daemonPid = longs[2].toInt(),
@@ -331,6 +348,16 @@ class UrjaTvEdgeAi private constructor(
                         activeFaultMask = activeFaultMask,
                         lastOtlpJsonPreview = jsonPreview
                     )
+                    _state.value = snapshot
+
+                    if (firedIncidentThisTick) {
+                        listeners.forEach { l ->
+                            runCatching { l.onAnomalyDetected(rootCause, anomaly, abrRisk, snapshot) }
+                            if (emittedProto != null) {
+                                runCatching { l.onOtlpIncidentReady(emittedProto, jsonPreview, rootCause) }
+                            }
+                        }
+                    }
                 }
                 delay(1000L)
             }
@@ -341,11 +368,15 @@ class UrjaTvEdgeAi private constructor(
         val now = SystemClock.elapsedRealtime()
         if (abrRisk5s >= 0.75f && activeAbrCapKbps == null) {
             lastAbrClampMs = now
-            activeAbrCapKbps = PREEMPTIVE_BITRATE_CAP_BPS / 1000
+            val capKbps = PREEMPTIVE_BITRATE_CAP_BPS / 1000
+            activeAbrCapKbps = capKbps
             trackSelector.parameters = trackSelector.buildUponParameters()
                 .setMaxVideoBitrate(PREEMPTIVE_BITRATE_CAP_BPS)
                 .build()
-            Log.i(TAG, "PREEMPTIVE ABR TRIGGERED: risk=${"%.2f".format(abrRisk5s)}, clamping maxVideoBitrate=${activeAbrCapKbps}kbps while buffer=${bufferDurationMs}ms")
+            Log.i(TAG, "PREEMPTIVE ABR TRIGGERED: risk=${"%.2f".format(abrRisk5s)}, clamping maxVideoBitrate=${capKbps}kbps while buffer=${bufferDurationMs}ms")
+            listeners.forEach { l ->
+                runCatching { l.onPreemptiveAbrChanged(isClamped = true, maxBitrateKbps = capKbps, bufferDurationMs = bufferDurationMs) }
+            }
         } else if (abrRisk5s < 0.35f && activeFaultMask == 0 && activeAbrCapKbps != null &&
             bufferDurationMs >= 4000 && (now - lastAbrClampMs >= 5000L)
         ) {
@@ -354,12 +385,14 @@ class UrjaTvEdgeAi private constructor(
                 .setMaxVideoBitrate(Int.MAX_VALUE)
                 .build()
             Log.i(TAG, "PREEMPTIVE ABR RECOVERED: restored unrestricted TrackSelectionParameters")
+            listeners.forEach { l ->
+                runCatching { l.onPreemptiveAbrChanged(isClamped = false, maxBitrateKbps = null, bufferDurationMs = bufferDurationMs) }
+            }
         }
     }
 
     private fun triggerPreemptiveSelfHealing() {
         selfHealCount++
-        // Trim app cache directories and hint runtime memory trim before lmkd strikes
         runCatching {
             appContext.cacheDir?.listFiles()?.forEach { f: File ->
                 if (f.isFile && f.length() > 65536L) f.delete()
@@ -370,6 +403,9 @@ class UrjaTvEdgeAi private constructor(
             System.gc()
         }
         Log.i(TAG, "PREEMPTIVE SELF-HEALING EXECUTED (count=$selfHealCount) before lmkd eviction!")
+        listeners.forEach { l ->
+            runCatching { l.onSelfHealingTriggered(SelfHealAction.MEMORY_CACHE_TRIM_BEFORE_LMKD, selfHealCount) }
+        }
     }
 
     fun setFaultSimulationMask(mask: Int) {
@@ -400,6 +436,7 @@ class UrjaTvEdgeAi private constructor(
     }
 
     fun release() {
+        listeners.clear()
         pollJob?.cancel()
         scope.cancel()
         exoPlayer.removeAnalyticsListener(analyticsListener)

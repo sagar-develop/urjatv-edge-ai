@@ -1,6 +1,7 @@
 package com.urjalabs.tv.edgeai.console
 
 import android.os.Bundle
+import android.util.Log
 import android.view.SurfaceView
 import android.view.TextureView
 import androidx.activity.ComponentActivity
@@ -53,6 +54,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.urjalabs.tv.edgeai.RootCause
+import com.urjalabs.tv.edgeai.SelfHealAction
+import com.urjalabs.tv.edgeai.UrjaQoEListener
 import com.urjalabs.tv.edgeai.UrjaTelemetrySnapshot
 import com.urjalabs.tv.edgeai.UrjaTvEdgeAi
 
@@ -95,7 +98,35 @@ fun UrjaMissionControlScreen(activityLifecycle: Lifecycle) {
                 playWhenReady = true
             }
     }
-    val engine = remember { UrjaTvEdgeAi.attach(context, exoPlayer, trackSelector) }
+    val engine = remember {
+        UrjaTvEdgeAi.attach(
+            context = context,
+            exoPlayer = exoPlayer,
+            trackSelector = trackSelector,
+            listener = object : UrjaQoEListener {
+                override fun onAnomalyDetected(
+                    rootCause: RootCause,
+                    anomalyScore: Float,
+                    abrStallRisk5s: Float,
+                    snapshot: UrjaTelemetrySnapshot
+                ) {
+                    Log.i("UrjaCallbackDemo", "onAnomalyDetected: cause=${rootCause.name} anomaly=${"%.2f".format(anomalyScore)} stallRisk=${"%.2f".format(abrStallRisk5s)}")
+                }
+
+                override fun onPreemptiveAbrChanged(isClamped: Boolean, maxBitrateKbps: Int?, bufferDurationMs: Int) {
+                    Log.i("UrjaCallbackDemo", "onPreemptiveAbrChanged: isClamped=$isClamped maxKbps=$maxBitrateKbps bufMs=$bufferDurationMs")
+                }
+
+                override fun onSelfHealingTriggered(action: SelfHealAction, totalHealCount: Int) {
+                    Log.i("UrjaCallbackDemo", "onSelfHealingTriggered: action=${action.name} count=$totalHealCount")
+                }
+
+                override fun onOtlpIncidentReady(otlpProtobuf: ByteArray, diagnosticJson: String, rootCause: RootCause) {
+                    Log.i("UrjaCallbackDemo", "onOtlpIncidentReady: bytes=${otlpProtobuf.size} cause=${rootCause.name}")
+                }
+            }
+        )
+    }
     val snap by engine.telemetryFlow.collectAsState()
 
     DisposableEffect(activityLifecycle) {

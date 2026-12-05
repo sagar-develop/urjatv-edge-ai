@@ -1,7 +1,11 @@
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.android)
+    `maven-publish`
 }
+
+group = "com.urjalabs.tv"
+version = "0.1.0"
 
 android {
     namespace = "com.urjalabs.tv.edgeai"
@@ -33,6 +37,11 @@ android {
     buildFeatures {
         aidl = true
     }
+    publishing {
+        singleVariant("release") {
+            withSourcesJar()
+        }
+    }
 }
 
 dependencies {
@@ -42,4 +51,17 @@ dependencies {
     api(libs.androidx.media3.hls)
     api(libs.androidx.media3.common)
     testImplementation(libs.junit)
+}
+
+afterEvaluate {
+    publishing {
+        publications {
+            create<MavenPublication>("release") {
+                from(components["release"])
+                groupId = "com.urjalabs.tv"
+                artifactId = "urjatv-qoe-sdk"
+                version = "0.1.0"
+            }
+        }
+    }
 }

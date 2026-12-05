@@ -18,6 +18,56 @@ enum class SiliconTier(val badge: String) {
     TIER2_GPU_NPU_DELEGATE("Tier 2 · Hardware NPU/GPU Delegate Capable")
 }
 
+enum class SelfHealAction {
+    MEMORY_CACHE_TRIM_BEFORE_LMKD,
+    EXOPLAYER_STREAM_AUTO_RECONNECT
+}
+
+/**
+ * Event-driven callback listener for OTT / Android TV applications integrating [UrjaTvEdgeAi].
+ * All methods are invoked on the Android Main Thread and provide default no-op implementations
+ * so callers only need to override the callbacks relevant to their app or analytics backend.
+ */
+interface UrjaQoEListener {
+    /**
+     * Fired when `anomalyScore >= 0.75` or `abrStallRisk5s >= 0.75` (debounced; silent during healthy playback).
+     */
+    fun onAnomalyDetected(
+        rootCause: RootCause,
+        anomalyScore: Float,
+        abrStallRisk5s: Float,
+        snapshot: UrjaTelemetrySnapshot
+    ) {}
+
+    /**
+     * Fired when Preemptive ABR clamps [maxBitrateKbps] 4–5s ahead of an impending stall (`isClamped = true`),
+     * and again when unrestricted HD bitrate is restored (`isClamped = false`, `maxBitrateKbps = null`).
+     */
+    fun onPreemptiveAbrChanged(
+        isClamped: Boolean,
+        maxBitrateKbps: Int?,
+        bufferDurationMs: Int
+    ) {}
+
+    /**
+     * Fired whenever the SDK executes autonomous self-healing (memory cache trim before `lmkd` or stream reconnect).
+     */
+    fun onSelfHealingTriggered(
+        action: SelfHealAction,
+        totalHealCount: Int
+    ) {}
+
+    /**
+     * Fired when a compact OpenTelemetry Metrics binary `Protobuf` incident (`~353 bytes`) and its
+     * companion JSON diagnostic summary are persisted and ready to upload to an OTLP / analytics endpoint.
+     */
+    fun onOtlpIncidentReady(
+        otlpProtobuf: ByteArray,
+        diagnosticJson: String,
+        rootCause: RootCause
+    ) {}
+}
+
 data class UrjaTelemetrySnapshot(
     val seqNumber: Long = 0L,
     val monotonicTimeMs: Long = 0L,
