@@ -39,68 +39,43 @@ Built and hardware-verified on physical **`1.91 GB` RAM Amlogic S905Y5 (`armeabi
 
 ---
 
-## Integrating `urjatv-qoe-sdk` Into Your Android TV / Media3 App (Pre-Publication)
+## Integrating `urjatv-qoe-sdk` Into Your Android TV / Media3 App
 
-Because `com.urjalabs.tv:urjatv-qoe-sdk:0.1.0` has not yet been published to Maven Central, you can integrate it into any Android TV / Google TV project (`minSdk >= 29`) using any of the three local workflows below.
+`com.urjalabs.tv:urjatv-qoe-sdk:0.1.0` is released directly on GitHub (`v0.1.0` Release + GitHub-hosted Maven repository) for any Android TV / Google TV project (`minSdk >= 29`).
 
-> **Zero Model Setup Required:** The QAT-trained `INT8` neural network weights (`236` bytes) and C++17 NEON/SSE inference engine (`liburjatv_jni.so` for `armeabi-v7a`, `arm64-v8a`, `x86`, and `x86_64`), Android manifest `:urjatvd` fallback service declaration, and R8 `consumer-rules.pro` rules are **automatically merged** into your APK from the SDK—no external `.tflite` asset files or manual `AndroidManifest.xml` edits are needed.
+> **Zero Model Setup Required:** The QAT-trained `INT8` neural network weights (`236` bytes) and C++17 NEON/SSE inference engine (`liburjatv_jni.so` for `armeabi-v7a`, `arm64-v8a`, `x86`, and `x86_64`), Android manifest `:urjatvd` fallback service declaration, and R8 `consumer-rules.pro` rules are **automatically merged** into your APK from the SDK—no external `.tflite` asset files, no NDK setup, and no manual `AndroidManifest.xml` edits are needed.
 
-### Option A: Local Maven Repository (`mavenLocal()` — Recommended)
+### Option A: Direct GitHub Maven Dependency (Recommended — 30 Seconds, No Clone Needed)
 
-Publishing to `~/.m2/repository` produces the release `.aar` (`~567 KB`), `.pom` (automatic transitive Media3 & Coroutines resolution), and `-sources.jar` (full KDoc & Jump-to-Source in Android Studio).
+Resolves the precompiled `.aar` (`~567 KB`), `.pom` (transitive Media3 & Coroutines dependencies), and `-sources.jar` (Android Studio KDoc & Jump-to-Source) directly over HTTPS:
 
-**Step 1 — Clone and publish to `~/.m2`:**
-```bash
-git clone https://github.com/sagar-develop/urjatv-edge-ai.git
-cd urjatv-edge-ai
-./gradlew :urjatv-qoe-sdk:publishToMavenLocal
-```
-
-**Step 2 — Add `mavenLocal()` to your app's `settings.gradle.kts`:**
+**Step 1 — Add the GitHub Maven repository to your app's `settings.gradle.kts`:**
 ```kotlin
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        mavenLocal() // Resolves com.urjalabs.tv:urjatv-qoe-sdk:0.1.0 from ~/.m2
         google()
         mavenCentral()
+        maven { url = uri("https://raw.githubusercontent.com/sagar-develop/urjatv-edge-ai/maven-repo") }
     }
 }
 ```
 
-**Step 3 — Add the dependency in your app module's `build.gradle.kts`:**
+**Step 2 — Add the dependency in your app module's `build.gradle.kts`:**
 ```kotlin
 dependencies {
     implementation("com.urjalabs.tv:urjatv-qoe-sdk:0.1.0")
 }
 ```
 
-### Option B: Gradle Composite Build (`includeBuild` — Live SDK Editing)
+### Option B: Download Prebuilt `.aar` or Demo `.apk` from GitHub Releases (`v0.1.0`)
 
-If you want to co-develop your TV player app alongside `urjatv-edge-ai` source code:
-
-1. In your app's `settings.gradle.kts`:
-```kotlin
-includeBuild("../urjatv-edge-ai")
-```
-2. In your app module's `build.gradle.kts`:
+Download precompiled artifacts directly from **[GitHub Release `v0.1.0`](https://github.com/sagar-develop/urjatv-edge-ai/releases/tag/v0.1.0)**:
+* **`app-tv-console-v0.1.0-debug.apk`** — Ready-to-install 16:9 Google TV Mission-Control & HLS Player demo (`adb install -r app-tv-console-v0.1.0-debug.apk`).
+* **`urjatv-qoe-sdk-0.1.0.aar`** — Drop into `app/libs/` for air-gapped CI environments (declare alongside Media3 & Coroutines in `app/build.gradle.kts`):
 ```kotlin
 dependencies {
-    implementation("com.urjalabs.tv:urjatv-qoe-sdk")
-}
-```
-
-### Option C: Standalone `.aar` Binary Drop-In (CI / Air-Gapped Teams)
-
-1. Build the standalone release `.aar`:
-```bash
-./gradlew :urjatv-qoe-sdk:assembleRelease
-# Output: urjatv-qoe-sdk/build/outputs/aar/urjatv-qoe-sdk-release.aar
-```
-2. Copy `urjatv-qoe-sdk-release.aar` into your app's `app/libs/` folder and declare it alongside its runtime dependencies in `app/build.gradle.kts` (flat `.aar` files do not carry Maven `.pom` transitive metadata):
-```kotlin
-dependencies {
-    implementation(files("libs/urjatv-qoe-sdk-release.aar"))
+    implementation(files("libs/urjatv-qoe-sdk-0.1.0.aar"))
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("androidx.media3:media3-exoplayer:1.5.1")
@@ -109,7 +84,17 @@ dependencies {
 }
 ```
 
-*(Note: A `jitpack.yml` configuration is also included at the repository root so `implementation("com.github.sagar-develop:urjatv-edge-ai:v0.1.0")` works automatically once the repository visibility is switched to public.)*
+### Option C: Local Source Development (`mavenLocal()` or `includeBuild`)
+
+If you are modifying the C++17 / Kotlin SDK locally:
+```bash
+git clone https://github.com/sagar-develop/urjatv-edge-ai.git
+cd urjatv-edge-ai
+./gradlew :urjatv-qoe-sdk:publishToMavenLocal
+```
+Then add `mavenLocal()` to `settings.gradle.kts` (or use `includeBuild("../urjatv-edge-ai")` for live composite builds).
+
+*(JitPack is also supported via `jitpack.yml`: add `maven { url = uri("https://jitpack.io") }` and `implementation("com.github.sagar-develop:urjatv-edge-ai:v0.1.0")`.)*
 
 ---
 

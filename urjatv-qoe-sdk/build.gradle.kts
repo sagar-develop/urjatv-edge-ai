@@ -61,6 +61,34 @@ afterEvaluate {
                 groupId = "com.urjalabs.tv"
                 artifactId = "urjatv-qoe-sdk"
                 version = "0.1.0"
+
+                pom {
+                    name.set("UrjaTV-EdgeAI QoE SDK")
+                    description.set("Android TV / Set-Top Box Platform Telemetry, Linux Kernel Diagnostics & ARM NEON INT8 Preemptive Media3 ABR SDK")
+                    url.set("https://github.com/sagar-develop/urjatv-edge-ai")
+                    licenses {
+                        license {
+                            name.set("The Apache License, Version 2.0")
+                            url.set("https://www.apache.org/licenses/LICENSE-2.0.txt")
+                        }
+                    }
+                    developers {
+                        developer {
+                            id.set("sagar-develop")
+                            name.set("Sagar Gupta")
+                        }
+                    }
+                    scm {
+                        connection.set("scm:git:https://github.com/sagar-develop/urjatv-edge-ai.git")
+                        url.set("https://github.com/sagar-develop/urjatv-edge-ai")
+                    }
+                }
+            }
+        }
+        repositories {
+            maven {
+                name = "Staging"
+                url = uri(layout.buildDirectory.dir("staging-maven"))
             }
         }
     }
