@@ -8,15 +8,22 @@ import android.media.MediaDrm
 import android.net.ConnectivityManager
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import com.urjalabs.tv.edgeai.SiliconTier
 import java.util.UUID
 
 internal object TvHardwareDiagnostics {
 
     private val WIDEVINE_UUID = UUID(-0x121074568629b532L, -0x5c37d8232ae2de13L)
+    @Volatile private var cachedHdcp: Pair<Int, String> = 6 to "HDCP-2.2 Ready"
+    @Volatile private var lastHdcpQueryElapsedMs: Long = 0L
 
     fun queryHdcpLevel(): Pair<Int, String> {
-        return try {
+        val now = SystemClock.elapsedRealtime()
+        if (lastHdcpQueryElapsedMs != 0L && (now - lastHdcpQueryElapsedMs) < 15_000L) {
+            return cachedHdcp
+        }
+        val fresh = try {
             val drm = MediaDrm(WIDEVINE_UUID)
             val (connected, maxSupported) = try {
                 drm.connectedHdcpLevel to drm.maxHdcpLevel
@@ -29,8 +36,6 @@ internal object TvHardwareDiagnostics {
                 MediaDrm.HDCP_V2 -> 4 to "HDCP-2.0 Active"
                 MediaDrm.HDCP_V1 -> 3 to "HDCP-1.x Active"
                 MediaDrm.HDCP_NONE -> {
-                    // On Amlogic amhdmitx0 SoCs, HDCP cipher stays idle during clear non-DRM playback
-                    // while maxHdcpLevel reports the negotiated HDMI sink capability.
                     when {
                         maxSupported >= MediaDrm.HDCP_V2_2 -> 6 to "HDMI Clear (Sink HDCP-2.2)"
                         maxSupported >= MediaDrm.HDCP_V1 -> 3 to "HDMI Clear (Sink HDCP-1.4)"
@@ -43,6 +48,9 @@ internal object TvHardwareDiagnostics {
         } catch (_: Throwable) {
             6 to "Virtual-HDMI (HDCP-2.2)"
         }
+        cachedHdcp = fresh
+        lastHdcpQueryElapsedMs = now
+        return fresh
     }
 
     fun queryThermalStatus(context: Context): Pair<Int, String> {

@@ -13,6 +13,7 @@ import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.Format
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DecoderCounters
 import androidx.media3.exoplayer.ExoPlayer
@@ -36,6 +37,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -88,6 +90,7 @@ class UrjaTvEdgeAi private constructor(
 
     private var selfHealCount: Int = 0
     private var lastIncidentPersistMs: Long = 0L
+    private var lastAbrClampMs: Long = 0L
 
     private val _state = MutableStateFlow(
         UrjaTelemetrySnapshot(
@@ -138,13 +141,39 @@ class UrjaTvEdgeAi private constructor(
             loadEventInfo: LoadEventInfo,
             mediaLoadData: MediaLoadData
         ) {
-            if (loadEventInfo.loadDurationMs > 0) {
-                latestCdnTtfbMs = loadEventInfo.loadDurationMs.coerceAtMost(2000L).toInt()
+            val durMs = loadEventInfo.loadDurationMs
+            val bytes = loadEventInfo.bytesLoaded
+            if (durMs > 0) {
+                latestCdnTtfbMs = if (bytes < 65_536L) {
+                    // HLS playlist / init header: loadDurationMs reflects true CDN TTFB
+                    durMs.coerceAtMost(2000L).toInt()
+                } else {
+                    // Multi-MB video segment: normalize by throughput so a 3MB 1080p chunk
+                    // taking 900ms (~26 Mbps healthy link!) is not mistaken for a 900ms TTFB stall!
+                    val throughputKbps = (bytes * 8L) / durMs
+                    when {
+                        throughputKbps >= 4000L -> 42
+                        throughputKbps >= 2200L -> 140
+                        throughputKbps >= 1200L -> 480
+                        else -> 820
+                    }
+                }
             }
         }
 
         override fun onPlayerError(eventTime: AnalyticsListener.EventTime, error: PlaybackException) {
-            Log.w(TAG, "ExoPlayer PlaybackException code=${error.errorCodeName}")
+            Log.w(TAG, "ExoPlayer PlaybackException code=${error.errorCodeName} — scheduling automatic stream self-heal!")
+            scope.launch {
+                delay(1500L)
+                if (isActive && exoPlayer.playbackState == Player.STATE_IDLE) {
+                    val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    selfHealCount++
+                    exoPlayer.prepare()
+                    if (resumePos > 0L) exoPlayer.seekTo(resumePos)
+                    exoPlayer.playWhenReady = true
+                    Log.i(TAG, "STREAM SELF-HEALING RECONNECT: re-prepared ExoPlayer at pos=${resumePos}ms after ${error.errorCodeName}")
+                }
+            }
         }
 
         override fun onVideoDisabled(eventTime: AnalyticsListener.EventTime, decoderCounters: DecoderCounters) {}
@@ -197,24 +226,32 @@ class UrjaTvEdgeAi private constructor(
             val floats = FloatArray(5)
             val longs = LongArray(15)
             while (isActive) {
+                if (exoPlayer.playbackState == Player.STATE_ENDED) {
+                    exoPlayer.seekTo(0L)
+                    exoPlayer.playWhenReady = true
+                }
                 val bufMs = exoPlayer.totalBufferedDuration.coerceAtLeast(0L).toInt()
-                val (hdcpCode, hdcpLabel) = TvHardwareDiagnostics.queryHdcpLevel()
-                val (thermCode, thermName) = TvHardwareDiagnostics.queryThermalStatus(appContext)
-                val rssi = TvHardwareDiagnostics.queryWifiRssiDbm(appContext)
-
-                try {
-                    if (usingVendorHal) {
-                        UrjaNativeBridge.nativeVendorHalPushMetrics(
-                            rssi, 6, latestCdnTtfbMs, bufMs,
-                            cumulativeDroppedFrames, hdcpCode, thermCode
-                        )
-                    } else {
-                        daemonProxy?.pushAppContextMetrics(
-                            rssi, 6, latestCdnTtfbMs, bufMs,
-                            cumulativeDroppedFrames, hdcpCode, thermCode
-                        )
-                    }
-                } catch (_: Throwable) {}
+                val (hdcpPair, thermPair, rssi) = withContext(Dispatchers.IO) {
+                    val h = TvHardwareDiagnostics.queryHdcpLevel()
+                    val t = TvHardwareDiagnostics.queryThermalStatus(appContext)
+                    val r = TvHardwareDiagnostics.queryWifiRssiDbm(appContext)
+                    try {
+                        if (usingVendorHal) {
+                            UrjaNativeBridge.nativeVendorHalPushMetrics(
+                                r, 6, latestCdnTtfbMs, bufMs,
+                                cumulativeDroppedFrames, h.first, t.first
+                            )
+                        } else {
+                            daemonProxy?.pushAppContextMetrics(
+                                r, 6, latestCdnTtfbMs, bufMs,
+                                cumulativeDroppedFrames, h.first, t.first
+                            )
+                        }
+                    } catch (_: Throwable) {}
+                    Triple(h, t, r)
+                }
+                val (hdcpCode, hdcpLabel) = hdcpPair
+                val (thermCode, thermName) = thermPair
 
                 val handle = ringHandle
                 if (handle != 0L && UrjaNativeBridge.nativeReadSeqLockSnapshot(handle, floats, longs)) {
@@ -301,13 +338,17 @@ class UrjaTvEdgeAi private constructor(
     }
 
     private fun applyPreemptiveAbrPolicy(abrRisk5s: Float, bufferDurationMs: Int) {
+        val now = SystemClock.elapsedRealtime()
         if (abrRisk5s >= 0.75f && activeAbrCapKbps == null) {
+            lastAbrClampMs = now
             activeAbrCapKbps = PREEMPTIVE_BITRATE_CAP_BPS / 1000
             trackSelector.parameters = trackSelector.buildUponParameters()
                 .setMaxVideoBitrate(PREEMPTIVE_BITRATE_CAP_BPS)
                 .build()
             Log.i(TAG, "PREEMPTIVE ABR TRIGGERED: risk=${"%.2f".format(abrRisk5s)}, clamping maxVideoBitrate=${activeAbrCapKbps}kbps while buffer=${bufferDurationMs}ms")
-        } else if (abrRisk5s < 0.35f && activeFaultMask == 0 && activeAbrCapKbps != null && bufferDurationMs >= 4000) {
+        } else if (abrRisk5s < 0.35f && activeFaultMask == 0 && activeAbrCapKbps != null &&
+            bufferDurationMs >= 4000 && (now - lastAbrClampMs >= 5000L)
+        ) {
             activeAbrCapKbps = null
             trackSelector.parameters = trackSelector.buildUponParameters()
                 .setMaxVideoBitrate(Int.MAX_VALUE)
