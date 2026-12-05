@@ -62,7 +62,8 @@ Built and hardware-verified on physical **`1.91 GB` RAM Amlogic S905Y5 (`armeabi
 
 ## Repository Modules
 
-* **`core-cpp/`** — Shared C++17 engine (`SharedRingBuffer.h` lock-free `SeqLock`, `LinuxKernelSampler.cpp`, `Int8TinyMlScorer.cpp` with 64-bit AArch64 & 32-bit ARMv7 NEON intrinsics, and zero-dependency `OtlpWireEncoder.cpp`). Ships with **both** `Android.bp` and `CMakeLists.txt`.
+* **`ml-training/`** — Reproducible Python **Quantization-Aware Training (`QAT`)** & Straight-Through Estimator (`STE`) pipeline (`train_quantize_qoe_mlp.py`, `F1 = 0.999`, `FP32` vs. `INT8` MAE = `0.00019`) that generates both baked C++17 `INT8` weights (`GeneratedInt8Weights.h`) and a `236`-byte OTA hot-swappable weight blob (`urjatv_qoe_int8_v1.bin`).
+* **`core-cpp/`** — Shared C++17 engine (`SharedRingBuffer.h` lock-free `SeqLock`, `LinuxKernelSampler.cpp`, `Int8TinyMlScorer.cpp` with 64-bit AArch64 & 32-bit ARMv7 NEON intrinsics + runtime OTA weight loader, and zero-dependency `OtlpWireEncoder.cpp`). Ships with **both** `Android.bp` and `CMakeLists.txt`.
 * **`aosp-oem/`** — Drop-in AOSP `/vendor` module (`vendor.urjalabs.tv.telemetry` `@VintfStability` structured AIDL, Treble LL-NDK `UrjaTvHalDaemon.cpp`, `urjatvd.rc`, `manifest_urjatv.xml`, `Enforcing` `hal_urjatv_telemetry.te` SELinux policy, and `VtsHalUrjaTvTelemetryTargetTest.cpp` `GTest` suite).
 * **`urjatv-qoe-sdk/`** — Embeddable Kotlin + JNI Android library (`.aar`) with `JNI_OnLoad` `RegisterNatives`, `libbinder_ndk` OEM HAL auto-discovery, Amlogic-aware `MediaDrm` HDCP & `PowerManager` thermal diagnostics, `CircularTelemetryStore` (`SQLite WAL`), and `Media3` `ExoPlayer` Preemptive ABR.
 * **`app-tv-console/`** — Widescreen 16:9 Jetpack Compose for TV Mission-Control & Multi-Bitrate HLS Player APK with physical Google TV remote D-pad focus rings (`Nominal`, `Wi-Fi Jitter`, `RAM Leak`, `HDMI HDCP`, `Thermal 83C`).

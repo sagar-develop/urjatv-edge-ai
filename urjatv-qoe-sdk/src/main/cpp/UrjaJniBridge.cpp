@@ -228,6 +228,15 @@ void nativeSetFaultMask(JNIEnv*, jclass, jint mask) {
     }
 }
 
+jboolean nativeLoadCustomWeights(JNIEnv* env, jclass, jbyteArray jBlob) {
+    if (!jBlob) return JNI_FALSE;
+    const jsize len = env->GetArrayLength(jBlob);
+    std::vector<uint8_t> buf(static_cast<size_t>(len));
+    env->GetByteArrayRegion(jBlob, 0, len, reinterpret_cast<jbyte*>(buf.data()));
+    std::lock_guard<std::mutex> lock(gWriter.mtx);
+    return gWriter.scorer.loadWeightsBlob(buf.data(), buf.size()) ? JNI_TRUE : JNI_FALSE;
+}
+
 jlong nativeMapReadOnlyRing(JNIEnv*, jclass, jint fd) {
     if (fd < 0) return 0;
     void* addr = mmap(nullptr, sizeof(urjatv::SharedRingRegion), PROT_READ, MAP_SHARED, fd, 0);
@@ -320,6 +329,7 @@ static const JNINativeMethod kMethods[] = {
     {"nativeCreateSharedRingFd", "()I", reinterpret_cast<void*>(nativeCreateSharedRingFd)},
     {"nativeSampleAndScoreTick", "(IIIIIII)V", reinterpret_cast<void*>(nativeSampleAndScoreTick)},
     {"nativeSetFaultMask", "(I)V", reinterpret_cast<void*>(nativeSetFaultMask)},
+    {"nativeLoadCustomWeights", "([B)Z", reinterpret_cast<void*>(nativeLoadCustomWeights)},
     {"nativeMapReadOnlyRing", "(I)J", reinterpret_cast<void*>(nativeMapReadOnlyRing)},
     {"nativeUnmapRing", "(J)V", reinterpret_cast<void*>(nativeUnmapRing)},
     {"nativeReadSeqLockSnapshot", "(J[F[J)Z", reinterpret_cast<void*>(nativeReadSeqLockSnapshot)},

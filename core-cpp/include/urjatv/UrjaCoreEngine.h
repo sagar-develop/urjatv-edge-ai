@@ -30,10 +30,18 @@ class Int8TinyMlScorer {
 public:
     Int8TinyMlScorer();
 
-    // Stage 1 deadband check + Stage 2 INT8 symmetric quantized MLP inference
+    // Stage 1 deadband check + Stage 2 QAT-trained INT8 symmetric quantized MLP inference
     void evaluate(TelemetrySample& sample, int32_t faultMask);
 
+    // Hot-swaps 236-byte OTA INT8 weight payload ("UW01" magic + W1/B1/W2/B2) at runtime without APK update
+    bool loadWeightsBlob(const uint8_t* data, size_t len);
+
 private:
+    alignas(16) int8_t w1_[16][8]{};
+    int32_t b1_[16]{};
+    alignas(16) int8_t w2_[2][16]{};
+    int32_t b2_[2]{};
+
     float pssHistoryMb_[30]{};
     uint32_t historyCount_ = 0;
     uint32_t historyHead_ = 0;

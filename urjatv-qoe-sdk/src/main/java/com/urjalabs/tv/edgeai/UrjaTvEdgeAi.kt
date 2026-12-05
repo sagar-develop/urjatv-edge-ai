@@ -382,6 +382,14 @@ class UrjaTvEdgeAi private constructor(
         }
     }
 
+    /**
+     * Optional OTA weight hot-swap: loads a 236-byte QAT-quantized `UW01` INT8 model binary
+     * produced by `ml-training/train_quantize_qoe_mlp.py` without requiring an APK update.
+     */
+    fun loadCustomModelWeights(weightsBlob: ByteArray): Boolean {
+        return UrjaNativeBridge.nativeLoadCustomWeights(weightsBlob)
+    }
+
     private fun unmapRing() {
         if (ringHandle != 0L) {
             UrjaNativeBridge.nativeUnmapRing(ringHandle)

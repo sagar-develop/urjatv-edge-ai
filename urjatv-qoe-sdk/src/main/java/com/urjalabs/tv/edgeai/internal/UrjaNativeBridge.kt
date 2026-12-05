@@ -27,6 +27,7 @@ internal object UrjaNativeBridge {
         thermalStatus: Int
     )
     @JvmStatic external fun nativeSetFaultMask(mask: Int)
+    @JvmStatic external fun nativeLoadCustomWeights(weightsBlob: ByteArray): Boolean
     @JvmStatic external fun nativeMapReadOnlyRing(fd: Int): Long
     @JvmStatic external fun nativeUnmapRing(handle: Long)
     @JvmStatic external fun nativeReadSeqLockSnapshot(handle: Long, outFloats: FloatArray, outLongs: LongArray): Boolean
