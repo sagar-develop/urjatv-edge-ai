@@ -259,12 +259,13 @@ jboolean nativeReadSeqLockSnapshot(JNIEnv* env, jclass, jlong handle, jfloatArra
         return JNI_FALSE;
     }
 
-    jfloat fBuf[5] = {
+    jfloat fBuf[6] = {
         s.pssSlopeMbPerMin,
         s.cpuUsagePct,
         s.socTempCelsius,
         s.anomalyScore,
-        s.abrStallRisk5s
+        s.abrStallRisk5s,
+        s.memoryPsiAvg10
     };
     jlong lBuf[15] = {
         static_cast<jlong>(seq),
@@ -284,7 +285,7 @@ jboolean nativeReadSeqLockSnapshot(JNIEnv* env, jclass, jlong handle, jfloatArra
         (static_cast<jlong>(s.rootCauseCode) << 32) | (static_cast<uint32_t>(s.inferenceLatencyUs) & 0xFFFF) |
             (static_cast<jlong>(s.suppressedCount & 0xFFFF) << 16)
     };
-    env->SetFloatArrayRegion(outFloats, 0, 5, fBuf);
+    env->SetFloatArrayRegion(outFloats, 0, 6, fBuf);
     env->SetLongArrayRegion(outLongs, 0, 15, lBuf);
     return JNI_TRUE;
 }

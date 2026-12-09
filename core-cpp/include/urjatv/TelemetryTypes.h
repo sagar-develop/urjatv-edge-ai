@@ -26,6 +26,7 @@ struct TelemetrySample {
     int32_t memTotalMb;
     int32_t appPssMb;
     float   pssSlopeMbPerMin;
+    float   memoryPsiAvg10;      // Linux /proc/pressure/memory "some avg10" stall %
     float   cpuUsagePct;
     float   socTempCelsius;
     int32_t thermalStatus;       // PowerManager.THERMAL_STATUS_* (0..6)
@@ -36,14 +37,14 @@ struct TelemetrySample {
     int32_t droppedVideoFrames;
     int32_t hdcpConnectedLevel;  // MediaDrm.HDCP_*
     int32_t dmesgHdcpErrors;
-    float   anomalyScore;        // [0.0f .. 1.0f]
-    float   abrStallRisk5s;      // [0.0f .. 1.0f]
+    float   anomalyScore;        // [0.0f .. 1.0f] pure QAT INT8 neural output
+    float   abrStallRisk5s;      // [0.0f .. 1.0f] pure QAT INT8 neural output
     int32_t rootCauseCode;       // RootCauseCode
     int32_t inferenceLatencyUs;  // Microseconds
     int32_t suppressedCount;     // Cumulative suppressed nominal heartbeats
 };
 #pragma pack(pop)
 
-static_assert(sizeof(TelemetrySample) == 92, "TelemetrySample binary layout must stay 92 bytes across C++ and Kotlin MappedByteBuffer");
+static_assert(sizeof(TelemetrySample) == 96, "TelemetrySample binary layout must stay 96 bytes (8-byte aligned) across C++ and JNI");
 
 } // namespace urjatv

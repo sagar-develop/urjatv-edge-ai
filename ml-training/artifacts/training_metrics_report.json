@@ -1,65 +1,154 @@
 {
-  "architecture": "8 -> 16 (ReLU1, INT8) -> 2 (Sigmoid, INT8) Tabular MLP",
-  "training_method": "Quantization-Aware Training (QAT) with Straight-Through Estimator (Adam, 90 epochs)",
-  "train_samples": 12000,
-  "test_samples": 3000,
+  "version": "0.2.0",
+  "architecture": "8 -> 16 (ReLU1, INT8) -> 2 (Sigmoid, INT8) Cross-Layer Temporal MLP",
+  "training_method": "Quantization-Aware Training (QAT) with Straight-Through Estimator (Adam, 110 epochs, zero C++ post-hoc overrides)",
+  "train_samples": 16000,
+  "test_samples": 4000,
   "ota_weight_blob_bytes": 236,
-  "fp32_vs_int8_mae": 0.00019,
-  "fp32_vs_int8_max_abs_error": 0.013665,
+  "fp32_vs_int8_mae": 0.000199,
+  "fp32_vs_int8_max_abs_error": 0.016312,
   "loss_curve": [
     {
       "epoch": 1,
-      "bce_loss": 0.36141
+      "bce_loss": 0.31602
     },
     {
-      "epoch": 15,
-      "bce_loss": 0.01662
+      "epoch": 20,
+      "bce_loss": 0.01788
     },
     {
-      "epoch": 30,
-      "bce_loss": 0.01621
+      "epoch": 45,
+      "bce_loss": 0.01554
     },
     {
-      "epoch": 60,
-      "bce_loss": 0.0147
+      "epoch": 80,
+      "bce_loss": 0.01552
     },
     {
-      "epoch": 90,
-      "bce_loss": 0.0146
+      "epoch": 110,
+      "bce_loss": 0.01539
     }
   ],
-  "held_out_test_metrics": {
+  "held_out_qat_int8_metrics": {
     "system_anomaly": {
       "roc_auc": 1.0,
-      "accuracy_at_075": 0.99967,
-      "precision_at_075": 0.99887,
-      "recall_at_075": 1.0,
-      "f1_at_075": 0.99944
+      "accuracy_at_075": 0.9995,
+      "precision_at_075": 0.9992,
+      "recall_at_075": 0.9992,
+      "f1_at_075": 0.9992,
+      "false_positive_rate": 0.00036
     },
     "abr_stall_risk_5s": {
       "roc_auc": 1.0,
-      "accuracy_at_075": 0.999,
+      "accuracy_at_075": 1.0,
       "precision_at_075": 1.0,
-      "recall_at_075": 0.99767,
-      "f1_at_075": 0.99884
+      "recall_at_075": 1.0,
+      "f1_at_075": 1.0,
+      "false_positive_rate": 0.0
+    }
+  },
+  "static_threshold_baseline_metrics": {
+    "system_anomaly": {
+      "roc_auc": 0.93803,
+      "accuracy_at_075": 0.918,
+      "precision_at_075": 0.79214,
+      "recall_at_075": 1.0,
+      "f1_at_075": 0.88402,
+      "false_positive_rate": 0.11927
+    },
+    "abr_stall_risk_5s": {
+      "roc_auc": 0.89008,
+      "accuracy_at_075": 0.85525,
+      "precision_at_075": 0.71223,
+      "recall_at_075": 1.0,
+      "f1_at_075": 0.83193,
+      "false_positive_rate": 0.22556
     }
   },
   "hardware_probe_verification": {
     "qurra_nominal": {
-      "anomaly_score": 0.0078,
-      "abr_stall_risk_5s": 0.0071
+      "x_quant_int8": [
+        0,
+        4,
+        38,
+        9,
+        6,
+        7,
+        0,
+        0
+      ],
+      "anomaly_score": 0.0069,
+      "abr_stall_risk_5s": 0.0072
     },
-    "wifi_jitter": {
-      "anomaly_score": 0.0087,
-      "abr_stall_risk_5s": 0.9867
+    "post_seek_fast_refill_hard_neg": {
+      "x_quant_int8": [
+        1,
+        13,
+        53,
+        15,
+        2,
+        9,
+        62,
+        0
+      ],
+      "anomaly_score": 0.0095,
+      "abr_stall_risk_5s": 0.0052
     },
-    "memory_leak": {
-      "anomaly_score": 0.971,
-      "abr_stall_risk_5s": 0.0169
+    "wifi_jitter_draining": {
+      "x_quant_int8": [
+        1,
+        5,
+        46,
+        12,
+        106,
+        127,
+        74,
+        5
+      ],
+      "anomaly_score": 0.0104,
+      "abr_stall_risk_5s": 0.9845
     },
-    "thermal_83c": {
-      "anomaly_score": 0.9727,
-      "abr_stall_risk_5s": 0.987
+    "memory_leak_psi_thrash": {
+      "x_quant_int8": [
+        110,
+        127,
+        61,
+        21,
+        6,
+        8,
+        0,
+        5
+      ],
+      "anomaly_score": 0.975,
+      "abr_stall_risk_5s": 0.01
+    },
+    "hdmi_hdcp_sink_fault": {
+      "x_quant_int8": [
+        0,
+        2,
+        30,
+        127,
+        4,
+        7,
+        0,
+        0
+      ],
+      "anomaly_score": 0.9551,
+      "abr_stall_risk_5s": 0.0082
+    },
+    "soc_thermal_83c_decode_overload": {
+      "x_quant_int8": [
+        2,
+        11,
+        104,
+        127,
+        7,
+        14,
+        26,
+        116
+      ],
+      "anomaly_score": 0.9874,
+      "abr_stall_risk_5s": 0.9854
     }
   }
 }

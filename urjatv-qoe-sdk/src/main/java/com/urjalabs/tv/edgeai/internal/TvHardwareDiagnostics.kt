@@ -10,6 +10,10 @@ import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import com.urjalabs.tv.edgeai.SiliconTier
+import java.net.ConnectException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.UUID
 
 internal object TvHardwareDiagnostics {
@@ -17,6 +21,9 @@ internal object TvHardwareDiagnostics {
     private val WIDEVINE_UUID = UUID(-0x121074568629b532L, -0x5c37d8232ae2de13L)
     @Volatile private var cachedHdcp: Pair<Int, String> = 6 to "HDCP-2.2 Ready"
     @Volatile private var lastHdcpQueryElapsedMs: Long = 0L
+
+    @Volatile private var cachedGatewayRttMs: Int = 10
+    @Volatile private var lastGatewayProbeElapsedMs: Long = 0L
 
     fun queryHdcpLevel(): Pair<Int, String> {
         val now = SystemClock.elapsedRealtime()
@@ -76,6 +83,52 @@ internal object TvHardwareDiagnostics {
             if (s in -100..-20) s else -54
         } catch (_: Throwable) {
             -54
+        }
+    }
+
+    /**
+     * Measures real 1-hop local router/gateway TCP handshake RTT (`SYN -> SYN-ACK` or `SYN -> RST`)
+     * without requiring `CAP_NET_RAW` ICMP root privileges. Falls back to the active network's DNS
+     * resolver (`port 53`) if the gateway silently drops TCP `SYN` packets. Cached for 2 seconds.
+     */
+    fun measureGatewayRttMs(context: Context): Int {
+        val now = SystemClock.elapsedRealtime()
+        if (lastGatewayProbeElapsedMs != 0L && (now - lastGatewayProbeElapsedMs) < 2_000L) {
+            return cachedGatewayRttMs
+        }
+        val cm = context.getSystemService(ConnectivityManager::class.java)
+        val linkProps = runCatching { cm?.getLinkProperties(cm.activeNetwork) }.getOrNull()
+
+        val gatewayAddr: InetAddress? = linkProps?.routes
+            ?.firstOrNull { route ->
+                route.isDefaultRoute && route.gateway != null && !route.gateway!!.isAnyLocalAddress
+            }
+            ?.gateway
+
+        val dnsAddr: InetAddress? = linkProps?.dnsServers?.firstOrNull()
+
+        val measured = (gatewayAddr?.let { tcpHandshakeRttMs(it, 80, 280) ?: tcpHandshakeRttMs(it, 53, 250) })
+            ?: (dnsAddr?.let { tcpHandshakeRttMs(it, 53, 350) })
+            ?: cachedGatewayRttMs
+
+        cachedGatewayRttMs = measured.coerceIn(1, 999)
+        lastGatewayProbeElapsedMs = now
+        return cachedGatewayRttMs
+    }
+
+    private fun tcpHandshakeRttMs(target: InetAddress, port: Int, timeoutMs: Int): Int? {
+        val t0Ns = SystemClock.elapsedRealtimeNanos()
+        return try {
+            Socket().use { sock ->
+                sock.tcpNoDelay = true
+                sock.connect(InetSocketAddress(target, port), timeoutMs)
+            }
+            ((SystemClock.elapsedRealtimeNanos() - t0Ns) / 1_000_000L).toInt().coerceAtLeast(1)
+        } catch (_: ConnectException) {
+            // Immediate TCP RST ("Connection refused") still measures exact 1-RTT link latency!
+            ((SystemClock.elapsedRealtimeNanos() - t0Ns) / 1_000_000L).toInt().coerceAtLeast(1)
+        } catch (_: Throwable) {
+            null
         }
     }
 

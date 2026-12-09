@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "com.urjalabs.tv"
-version = "0.1.0"
+version = "0.2.0"
 
 android {
     namespace = "com.urjalabs.tv.edgeai"
@@ -48,6 +48,7 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.coroutines.android)
     api(libs.androidx.media3.exoplayer)
+    api(libs.androidx.media3.datasource)
     api(libs.androidx.media3.hls)
     api(libs.androidx.media3.common)
     testImplementation(libs.junit)
@@ -60,7 +61,7 @@ afterEvaluate {
                 from(components["release"])
                 groupId = "com.urjalabs.tv"
                 artifactId = "urjatv-qoe-sdk"
-                version = "0.1.0"
+                version = "0.2.0"
 
                 pom {
                     name.set("UrjaTV-EdgeAI QoE SDK")

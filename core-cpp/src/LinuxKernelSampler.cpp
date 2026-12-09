@@ -19,6 +19,7 @@ void LinuxKernelSampler::sampleKernelMetrics(TelemetrySample& out) {
     out.collectorPid = static_cast<int32_t>(getpid());
 
     readMemInfo(out.memAvailableMb, out.memTotalMb);
+    out.memoryPsiAvg10 = readMemoryPsiSomeAvg10();
     out.cpuUsagePct = readCpuUsagePct();
     out.foregroundPid = detectForegroundPid();
     out.appPssMb = readProcessPssMb(out.foregroundPid > 0 ? out.foregroundPid : out.collectorPid);
@@ -45,6 +46,27 @@ void LinuxKernelSampler::readMemInfo(int32_t& memAvailMb, int32_t& memTotalMb) {
     std::fclose(fp);
     if (totalKb > 0) memTotalMb = static_cast<int32_t>(totalKb / 1024);
     if (availKb > 0) memAvailMb = static_cast<int32_t>(availKb / 1024);
+}
+
+float LinuxKernelSampler::readMemoryPsiSomeAvg10() {
+    FILE* fp = std::fopen("/proc/pressure/memory", "r");
+    if (!fp) return 0.0f;
+
+    char line[256];
+    float avg10 = 0.0f;
+    while (std::fgets(line, sizeof(line), fp)) {
+        if (std::strncmp(line, "some ", 5) == 0) {
+            const char* p = std::strstr(line + 5, "avg10=");
+            if (p) {
+                std::sscanf(p + 6, "%f", &avg10);
+            }
+            break;
+        }
+    }
+    std::fclose(fp);
+    if (avg10 < 0.0f) avg10 = 0.0f;
+    if (avg10 > 100.0f) avg10 = 100.0f;
+    return avg10;
 }
 
 float LinuxKernelSampler::readCpuUsagePct() {
@@ -119,7 +141,7 @@ int32_t LinuxKernelSampler::detectForegroundPid() {
                 // Match real Android app packages (e.g. com.google.android.youtube.tv), skip surfaceflinger
                 if (n > 0 && cmd[0] != '/' && std::strchr(cmd, '.') != nullptr &&
                     std::strstr(cmd, "systemui") == nullptr) {
-                    bestPid = candidatePid; // Keep last (most recently promoted top-app PID)
+                    bestPid = candidatePid;
                 }
             }
         }
@@ -165,7 +187,6 @@ int32_t LinuxKernelSampler::detectForegroundPid() {
 }
 
 float LinuxKernelSampler::readSocThermalCelsius() {
-    // Allowed in OEM /vendor hal_urjatv_telemetry.te; falls back cleanly to 52.0C when sandboxed
     for (int zone = 0; zone < 4; ++zone) {
         char path[64];
         std::snprintf(path, sizeof(path), "/sys/class/thermal/thermal_zone%d/temp", zone);
@@ -182,7 +203,6 @@ float LinuxKernelSampler::readSocThermalCelsius() {
 }
 
 int32_t LinuxKernelSampler::scanDmesgHdcpErrors() {
-    // Non-blocking /dev/kmsg check (handles EPIPE ring-buffer overrun per Linux kernel spec)
     int fd = open("/dev/kmsg", O_RDONLY | O_NONBLOCK);
     if (fd < 0) return cachedDmesgHdcpErrors_;
 
@@ -190,7 +210,7 @@ int32_t LinuxKernelSampler::scanDmesgHdcpErrors() {
     for (int lines = 0; lines < 32; ++lines) {
         ssize_t n = read(fd, buf, sizeof(buf) - 1);
         if (n < 0) {
-            if (errno == EPIPE) continue; // Ring buffer wrapped; clear overrun and continue
+            if (errno == EPIPE) continue;
             break;
         }
         if (n == 0) break;

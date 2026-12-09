@@ -11,7 +11,9 @@ add_service(hal_urjatv_telemetry, hal_urjatv_telemetry_service)
 
 # Strictly read-only access to Linux kernel health interfaces
 allow hal_urjatv_telemetry proc_meminfo:file r_file_perms;
+allow hal_urjatv_telemetry proc_pressure_mem:file r_file_perms;
 allow hal_urjatv_telemetry proc_stat:file r_file_perms;
+allow hal_urjatv_telemetry cgroup:file r_file_perms;
 allow hal_urjatv_telemetry sysfs_thermal:dir r_dir_perms;
 allow hal_urjatv_telemetry sysfs_thermal:file r_file_perms;
 allow hal_urjatv_telemetry kmsg_device:chr_file { open read getattr };

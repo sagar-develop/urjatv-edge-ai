@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -26,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,9 +57,16 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.urjalabs.tv.edgeai.RootCause
 import com.urjalabs.tv.edgeai.SelfHealAction
+import com.urjalabs.tv.edgeai.UrjaLoadControl
 import com.urjalabs.tv.edgeai.UrjaQoEListener
 import com.urjalabs.tv.edgeai.UrjaTelemetrySnapshot
+import com.urjalabs.tv.edgeai.UrjaTransferListener
 import com.urjalabs.tv.edgeai.UrjaTvEdgeAi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import java.util.Collections
 
 @OptIn(UnstableApi::class)
 class MainActivity : ComponentActivity() {
@@ -86,10 +95,20 @@ fun UrjaMissionControlScreen(activityLifecycle: Lifecycle) {
     val isTvHardware = remember {
         context.packageManager.hasSystemFeature("android.software.leanback")
     }
+
+    // Real physical poster-cache allocation list for faultMask=0 DRAM self-healing verification!
+    val realPosterLeakBlocks = remember { Collections.synchronizedList(mutableListOf<ByteArray>()) }
+    var realRamStressActive by remember { mutableStateOf(false) }
+
     val trackSelector = remember { DefaultTrackSelector(context) }
+    val urjaLoadControl = remember { UrjaLoadControl() }
+    val urjaTransferListener = remember { UrjaTransferListener() }
+
     val exoPlayer = remember {
         ExoPlayer.Builder(context)
             .setTrackSelector(trackSelector)
+            .setLoadControl(urjaLoadControl)
+            .setMediaSourceFactory(UrjaTvEdgeAi.createMediaSourceFactory(context, urjaTransferListener))
             .build().apply {
                 setMediaItem(MediaItem.fromUri("https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"))
                 repeatMode = Player.REPEAT_MODE_ALL
@@ -98,11 +117,14 @@ fun UrjaMissionControlScreen(activityLifecycle: Lifecycle) {
                 playWhenReady = true
             }
     }
+
     val engine = remember {
         UrjaTvEdgeAi.attach(
             context = context,
             exoPlayer = exoPlayer,
             trackSelector = trackSelector,
+            loadControl = urjaLoadControl,
+            transferListener = urjaTransferListener,
             listener = object : UrjaQoEListener {
                 override fun onAnomalyDetected(
                     rootCause: RootCause,
@@ -110,7 +132,10 @@ fun UrjaMissionControlScreen(activityLifecycle: Lifecycle) {
                     abrStallRisk5s: Float,
                     snapshot: UrjaTelemetrySnapshot
                 ) {
-                    Log.i("UrjaCallbackDemo", "onAnomalyDetected: cause=${rootCause.name} anomaly=${"%.2f".format(anomalyScore)} stallRisk=${"%.2f".format(abrStallRisk5s)}")
+                    Log.i(
+                        "UrjaCallbackDemo",
+                        "onAnomalyDetected: cause=${rootCause.name} anomaly=${"%.3f".format(anomalyScore)} stallRisk=${"%.3f".format(abrStallRisk5s)} faultMask=${snapshot.activeFaultMask}"
+                    )
                 }
 
                 override fun onPreemptiveAbrChanged(isClamped: Boolean, maxBitrateKbps: Int?, bufferDurationMs: Int) {
@@ -119,6 +144,17 @@ fun UrjaMissionControlScreen(activityLifecycle: Lifecycle) {
 
                 override fun onSelfHealingTriggered(action: SelfHealAction, totalHealCount: Int) {
                     Log.i("UrjaCallbackDemo", "onSelfHealingTriggered: action=${action.name} count=$totalHealCount")
+                    if (action == SelfHealAction.EXOPLAYER_DRAM_BUFFER_SHED_BEFORE_LMKD ||
+                        action == SelfHealAction.MEMORY_CACHE_TRIM_BEFORE_LMKD
+                    ) {
+                        val releasedBlocks = realPosterLeakBlocks.size
+                        if (releasedBlocks > 0) {
+                            realPosterLeakBlocks.clear()
+                            realRamStressActive = false
+                            Runtime.getRuntime().gc()
+                            Log.i("UrjaCallbackDemo", "REAL DRAM SELF-HEAL: Released $releasedBlocks pinned 8MB poster-cache blocks (${releasedBlocks * 8} MB) before lmkd!")
+                        }
+                    }
                 }
 
                 override fun onOtlpIncidentReady(otlpProtobuf: ByteArray, diagnosticJson: String, rootCause: RootCause) {
@@ -128,6 +164,36 @@ fun UrjaMissionControlScreen(activityLifecycle: Lifecycle) {
         )
     }
     val snap by engine.telemetryFlow.collectAsState()
+
+    // Real Linux VM physical page dirtying loop (faultMask stays 0 — 100% real /proc/meminfo & smaps_rollup!)
+    LaunchedEffect(realRamStressActive) {
+        if (realRamStressActive) {
+            engine.setFaultSimulationMask(0)
+            withContext(Dispatchers.Default) {
+                while (isActive && realRamStressActive) {
+                    val maxHeapFree = Runtime.getRuntime().maxMemory() -
+                        (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory())
+                    if (maxHeapFree < 28L * 1024L * 1024L || realPosterLeakBlocks.size >= 24) {
+                        delay(1000L)
+                        continue
+                    }
+                    runCatching {
+                        val block = ByteArray(8 * 1024 * 1024) // 8 MB physical allocation
+                        var p = 0
+                        while (p < block.size) {
+                            block[p] = ((p shr 12) and 0x7F).toByte() // Dirty every 4KB Linux VM page!
+                            p += 4096
+                        }
+                        realPosterLeakBlocks.add(block)
+                        Log.i("UrjaRealStress", "Dirtied +8MB physical DRAM pages (held=${realPosterLeakBlocks.size * 8}MB, faultMask=0)")
+                    }.onFailure {
+                        delay(1000L)
+                    }
+                    delay(1200L)
+                }
+            }
+        }
+    }
 
     DisposableEffect(activityLifecycle) {
         val observer = LifecycleEventObserver { _, event ->
@@ -145,67 +211,74 @@ fun UrjaMissionControlScreen(activityLifecycle: Lifecycle) {
         activityLifecycle.addObserver(observer)
         onDispose {
             activityLifecycle.removeObserver(observer)
+            realPosterLeakBlocks.clear()
             engine.release()
             exoPlayer.release()
         }
     }
 
-    // Strictly sized for 1080p @ 320dpi Google TV (960x540 dp viewport) — zero clipping on any edge!
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = 10.dp),
+            .statusBarsPadding()
+            .padding(horizontal = 24.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
-        // Header + D-Pad Fault Simulator Strip
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(0.48f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Column(modifier = Modifier.weight(0.42f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(
-                    text = "UrjaTV-EdgeAI · TV Telemetry & Preemptive QoE",
+                    text = "UrjaTV-EdgeAI v0.2 · Telemetry & Preemptive QoE",
                     color = Color(0xFFF8FAFC),
-                    fontSize = 15.sp,
+                    fontSize = 14.5.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 val halBadge = if (snap.isOemVendorHalActive) "[OEM /vendor HAL]" else "[SDK :urjatvd]"
                 Text(
-                    text = "$halBadge · UI ${snap.clientUiPid} <-> HAL ${snap.daemonPid} (Seq #${snap.seqNumber}) · INT8 SIMD",
+                    text = "$halBadge · UI ${snap.clientUiPid} <-> HAL ${snap.daemonPid} (Seq #${snap.seqNumber}) · INT8 NEON",
                     color = Color(0xFF94A3B8),
-                    fontSize = 9.5.sp,
+                    fontSize = 9.2.sp,
                     fontFamily = FontFamily.Monospace,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Box(modifier = Modifier.weight(0.52f)) {
+            Box(modifier = Modifier.weight(0.58f)) {
                 FaultSimulatorBar(
                     activeMask = snap.activeFaultMask,
-                    onSelectMask = { mask -> engine.setFaultSimulationMask(mask) }
+                    realRamStressActive = realRamStressActive,
+                    onSelectMask = { mask ->
+                        realRamStressActive = false
+                        realPosterLeakBlocks.clear()
+                        engine.setFaultSimulationMask(mask)
+                    },
+                    onToggleRealRamStress = {
+                        val next = !realRamStressActive
+                        if (!next) {
+                            realPosterLeakBlocks.clear()
+                            Runtime.getRuntime().gc()
+                        }
+                        realRamStressActive = next
+                    }
                 )
             }
         }
 
-        // Root-Cause Banner
         DiagnosticsAlertBanner(snap)
 
-        // Two-Column Body:
-        // Left  = Video (142dp) + OpenTelemetry Raw Payload Card + Dedicated Edge-AI Neural Readings Card
-        // Right = Media3/HDMI Pipeline Card + Linux /proc Kernel & SQLite Ring Card + Edge-AI Live Action Card
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Left Column
             Column(
                 modifier = Modifier.weight(0.48f),
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
-                // 1. Live Hardware Video Player
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -239,7 +312,6 @@ fun UrjaMissionControlScreen(activityLifecycle: Lifecycle) {
                     )
                 }
 
-                // 2. OpenTelemetry (OTLP) Raw System & Player Payload (Pure raw inputs, no Edge-AI mixed in)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -269,9 +341,8 @@ fun UrjaMissionControlScreen(activityLifecycle: Lifecycle) {
                     }
                     val rawMetricsOtlp = remember(snap.lastOtlpJsonPreview) {
                         if (snap.lastOtlpJsonPreview == "{}") {
-                            "90%+ routine nominal heartbeats suppressed — 0 flash/cloud bytes written while system is healthy."
+                            "90%+ routine nominal heartbeats suppressed — 0 flash/cloud bytes written while neural heads < 0.75."
                         } else {
-                            // Strip trailing ,"edge_ai":{...} so this box shows purely raw OTLP resource + metrics!
                             val cutIdx = snap.lastOtlpJsonPreview.indexOf(",\"edge_ai\":")
                             val base = if (cutIdx > 0) snap.lastOtlpJsonPreview.substring(0, cutIdx) + "}" else snap.lastOtlpJsonPreview
                             base.replace(",", ", ")
@@ -288,11 +359,9 @@ fun UrjaMissionControlScreen(activityLifecycle: Lifecycle) {
                     )
                 }
 
-                // 3. Dedicated Edge-AI Neural Engine Card (Distinct highlighted card right below OTLP!)
                 EdgeAiReadingsCard(snap)
             }
 
-            // Right Column: Media3 Pipeline + Kernel /proc & Circular SQLite Ring Cards
             Column(
                 modifier = Modifier.weight(0.52f),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -306,11 +375,12 @@ fun UrjaMissionControlScreen(activityLifecycle: Lifecycle) {
                         .padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text("Media3 / Codec2 & HDMI Pipeline", color = Color(0xFF38BDF8), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("Media3 / Codec2 & Real Network Sensors", color = Color(0xFF38BDF8), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     MetricLine("Decoder", snap.videoDecoderName)
-                    MetricLine("Buffer & Chunk", "${snap.bufferDurationMs} ms (Chunk ${snap.cdnTtfbMs} ms)")
-                    MetricLine("Dropped & HDMI", "${snap.droppedVideoFrames} frames  |  ${snap.hdcpStatusLabel}")
-                    MetricLine("Wi-Fi & Gateway", "${snap.wifiRssiDbm} dBm  |  GW ${snap.gatewayRttMs} ms")
+                    val shedBadge = if (snap.isMemorySheddingActive) " [SHED 10s]" else ""
+                    MetricLine("Buffer & HTTP TTFB", "${snap.bufferDurationMs} ms$shedBadge  |  TTFB ${snap.cdnTtfbMs} ms")
+                    MetricLine("Player DRAM Pool", "${"%.1f".format(snap.playerBufferAllocatedMb)} MB  |  Freed ${"%.1f".format(snap.lastReclaimedDramMb)} MB")
+                    MetricLine("Wi-Fi & TCP GW RTT", "${snap.wifiRssiDbm} dBm  |  GW ${snap.gatewayRttMs} ms  |  Drops ${snap.droppedVideoFrames}")
                 }
 
                 Column(
@@ -322,11 +392,11 @@ fun UrjaMissionControlScreen(activityLifecycle: Lifecycle) {
                         .padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text("Linux /proc Kernel Health & Circular SQLite Ring", color = Color(0xFF38BDF8), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    MetricLine("RAM (Avail / Total)", "${snap.memAvailableMb} MB / ${snap.memTotalMb} MB")
-                    MetricLine("App PSS & Slope", "${snap.appPssMb} MB (+${"%.2f".format(snap.pssSlopeMbPerMin)} MB/min)")
+                    Text("Linux /proc + PSI Kernel Health & SQLite Ring", color = Color(0xFF38BDF8), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    MetricLine("RAM & Linux PSI", "${snap.memAvailableMb}/${snap.memTotalMb} MB  |  PSI ${"%.2f".format(snap.memoryPsiAvg10)}%")
+                    MetricLine("App PSS & Velocity", "${snap.appPssMb} MB (+${"%.2f".format(snap.pssSlopeMbPerMin)} MB/min)")
                     MetricLine("CPU & SoC Thermal", "${"%.1f".format(snap.cpuUsagePct)}%  |  ${"%.1f".format(snap.socTempCelsius)} C (${snap.thermalStatusName})")
-                    MetricLine("Suppressed Logs", "${snap.suppressedHeartbeats} routine ticks ignored")
+                    MetricLine("HDMI & Suppressed", "${snap.hdcpStatusLabel}  |  ${snap.suppressedHeartbeats} ticks muted")
                     MetricLine("SQLite WAL & Heals", "${snap.sqliteIncidentCount}/500 (${snap.lastProtobufBytes}B)  |  Self-Heals: ${snap.selfHealActionsCount}")
                 }
             }
@@ -340,16 +410,14 @@ private fun EdgeAiReadingsCard(snap: UrjaTelemetrySnapshot) {
     val borderColor = if (isAlert) Color(0xFFF59E0B) else Color(0xFF22D3EE)
     val bgColor = if (isAlert) Color(0xFF1F1629) else Color(0xFF0E1D2F)
     val actionText = when {
-        snap.abrCapBitrateKbps != null && snap.rootCause == RootCause.MEMORY_LEAK_PRESSURE ->
-            "CLAMP ABR (${snap.abrCapBitrateKbps} kbps) + CACHE SELF-HEAL"
+        snap.isMemorySheddingActive || snap.rootCause == RootCause.MEMORY_LEAK_PRESSURE ->
+            "DRAM SHED (50s->10s) + TRIM BEFORE LMKD"
         snap.abrCapBitrateKbps != null ->
             "PREEMPTIVE ABR CLAMP (${snap.abrCapBitrateKbps} kbps)"
-        snap.rootCause == RootCause.MEMORY_LEAK_PRESSURE ->
-            "PREEMPTIVE CACHE SELF-HEAL (BEFORE LMKD)"
         isAlert ->
             "DIAGNOSTIC INCIDENT PERSISTED TO OTLP"
         else ->
-            "DEADBAND PASS (SUPPRESSING ROUTINE LOGS)"
+            "NEON ACTIVE (SUPPRESSING ROUTINE LOGS)"
     }
 
     Column(
@@ -367,9 +435,9 @@ private fun EdgeAiReadingsCard(snap: UrjaTelemetrySnapshot) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Urja Edge-AI Neural Readings (INT8 NEON)",
+                text = "Urja Edge-AI Neural Readings (Pure INT8 NEON)",
                 color = if (isAlert) Color(0xFFFBBF24) else Color(0xFF22D3EE),
-                fontSize = 11.sp,
+                fontSize = 10.8.sp,
                 fontWeight = FontWeight.Bold
             )
             Text(
@@ -405,7 +473,7 @@ private fun EdgeAiReadingsCard(snap: UrjaTelemetrySnapshot) {
             Text(
                 text = actionText,
                 color = if (isAlert) Color(0xFFFDE047) else Color(0xFFA7F3D0),
-                fontSize = 9.5.sp,
+                fontSize = 9.2.sp,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -459,32 +527,41 @@ private fun ScoreBarRow(label: String, score: Float, barColor: Color) {
 }
 
 @Composable
-private fun FaultSimulatorBar(activeMask: Int, onSelectMask: (Int) -> Unit) {
+private fun FaultSimulatorBar(
+    activeMask: Int,
+    realRamStressActive: Boolean,
+    onSelectMask: (Int) -> Unit,
+    onToggleRealRamStress: () -> Unit
+) {
     val buttons = listOf(
         0 to "Nominal",
-        1 to "Wi-Fi Jitter",
-        2 to "RAM Leak",
-        4 to "HDMI HDCP",
-        8 to "Thermal 83C"
+        -1 to "Real RAM",
+        1 to "Wi-Fi",
+        2 to "Sim Leak",
+        4 to "HDCP",
+        8 to "83C Therm"
     )
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         buttons.forEach { (mask, label) ->
             var isFocused by remember { mutableStateOf(false) }
-            val selected = activeMask == mask
+            val selected = if (mask == -1) realRamStressActive else (!realRamStressActive && activeMask == mask)
             val bg = when {
+                mask == -1 && selected -> Color(0xFFDC2626)
                 selected -> Color(0xFF0284C7)
                 isFocused -> Color(0xFF283548)
                 else -> Color(0xFF1E293B)
             }
             val borderCol = when {
                 isFocused -> Color(0xFFFACC15)
+                mask == -1 && selected -> Color(0xFFF87171)
                 selected -> Color(0xFF38BDF8)
                 else -> Color(0xFF334155)
             }
             val borderWidth = if (isFocused) 2.dp else 1.dp
+            val semTag = if (mask == -1) "BTN_REAL_RAM" else "BTN_FAULT_$mask"
 
             Box(
                 modifier = Modifier
@@ -492,16 +569,18 @@ private fun FaultSimulatorBar(activeMask: Int, onSelectMask: (Int) -> Unit) {
                     .clip(RoundedCornerShape(8.dp))
                     .background(bg)
                     .border(borderWidth, borderCol, RoundedCornerShape(8.dp))
-                    .semantics { contentDescription = "BTN_FAULT_$mask" }
+                    .semantics { contentDescription = semTag }
                     .onFocusChanged { isFocused = it.isFocused }
-                    .clickable { onSelectMask(mask) }
-                    .padding(vertical = 7.dp, horizontal = 4.dp),
+                    .clickable {
+                        if (mask == -1) onToggleRealRamStress() else onSelectMask(mask)
+                    }
+                    .padding(vertical = 7.dp, horizontal = 3.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = label,
                     color = Color.White,
-                    fontSize = 10.sp,
+                    fontSize = 9.5.sp,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     fontWeight = if (selected || isFocused) FontWeight.Bold else FontWeight.Medium

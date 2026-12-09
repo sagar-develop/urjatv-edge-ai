@@ -46,6 +46,19 @@ Int8TinyMlScorer::Int8TinyMlScorer() {
     std::memcpy(b2_, kDefaultB2, sizeof(b2_));
 }
 
+void Int8TinyMlScorer::resetTemporalState() {
+    historyCount_ = 0;
+    historyHead_ = 0;
+    lastForegroundPid_ = 0;
+    suppressedCount_ = 0;
+    simulatedLeakOffsetMb_ = 0.0f;
+    hasPrevTick_ = false;
+    prevBufferMs_ = 12000;
+    ttfbEwmaMs_ = 65.0f;
+    prevCumulativeDrops_ = 0;
+    dropRateWindow_ = 0.0f;
+}
+
 bool Int8TinyMlScorer::loadWeightsBlob(const uint8_t* data, size_t len) {
     if (!data || len != kUrjaWeightsBlobBytes) return false;
     uint32_t magic = 0;
@@ -68,8 +81,7 @@ float Int8TinyMlScorer::computePssSlopeMbPerMin(float latestPssMb) {
     pssHistoryMb_[historyHead_] = latestPssMb;
     historyHead_ = (historyHead_ + 1) % 30;
     if (historyCount_ < 30) ++historyCount_;
-    if (historyCount_ < 15 && simulatedLeakOffsetMb_ <= 0.0f) return 0.0f;
-    if (historyCount_ < 3) return 0.0f;
+    if (historyCount_ < 4) return 0.0f;
 
     const int n = static_cast<int>(historyCount_);
     const uint32_t oldestIdx = (historyHead_ + 30 - historyCount_) % 30;
@@ -95,16 +107,17 @@ void Int8TinyMlScorer::evaluate(TelemetrySample& s, int32_t faultMask) {
         lastForegroundPid_ = s.foregroundPid;
         historyCount_ = 0;
         historyHead_ = 0;
+        hasPrevTick_ = false;
     }
 
-    if (faultMask == 0) {
-        if (simulatedLeakOffsetMb_ > 0.0f) {
-            simulatedLeakOffsetMb_ = 0.0f;
-            historyCount_ = 0;
-        }
-        s.dmesgHdcpErrors = 0;
+    if (faultMask == 0 && simulatedLeakOffsetMb_ > 0.0f) {
+        simulatedLeakOffsetMb_ = 0.0f;
+        historyCount_ = 0;
+        hasPrevTick_ = false;
     }
-    if (faultMask & 1) { // Fault 1: Wi-Fi Jitter & Pre-Stall Degradation
+
+    // Optional D-Pad demo simulator overrides ( strictly no-op when faultMask == 0 )
+    if (faultMask & 1) {
         s.wifiRssiDbm = -79;
         s.gatewayRttMs = 165;
         s.cdnTtfbMs = 740;
@@ -112,54 +125,88 @@ void Int8TinyMlScorer::evaluate(TelemetrySample& s, int32_t faultMask) {
             s.bufferDurationMs = 5200;
         }
     }
-    if (faultMask & 2) { // Fault 2: Steady Native Memory Leak (+12 MB/min stair-step)
+    if (faultMask & 2) {
         simulatedLeakOffsetMb_ = std::min(simulatedLeakOffsetMb_ + 2.5f, 180.0f);
         s.appPssMb += static_cast<int32_t>(simulatedLeakOffsetMb_);
         s.memAvailableMb = std::max(95, s.memAvailableMb - static_cast<int32_t>(simulatedLeakOffsetMb_ * 3.5f));
+        s.memoryPsiAvg10 = std::max(s.memoryPsiAvg10, std::min(18.0f, simulatedLeakOffsetMb_ * 0.14f));
     }
-    if (faultMask & 4) { // Fault 3: HDMI HDCP 2.2 Handshake Drop
+    if (faultMask & 4) {
         s.hdcpConnectedLevel = 1;
         s.dmesgHdcpErrors = 3;
     }
-    if (faultMask & 8) { // Fault 4: Closed-Cabinet SoC Thermal Throttling
+    if (faultMask & 8) {
         s.socTempCelsius = 83.5f;
         s.thermalStatus = 4;
-        s.droppedVideoFrames += 11;
+        s.cpuUsagePct = std::max(s.cpuUsagePct, 78.0f);
+        s.droppedVideoFrames = prevCumulativeDrops_ + 11;
     }
 
+    // 1. Compute real temporal derivatives across 1-Hz ticks
     s.pssSlopeMbPerMin = computePssSlopeMbPerMin(static_cast<float>(s.appPssMb));
 
-    // Stage 1: Zero-cost deterministic deadband check when system is completely calm
-    if (faultMask == 0 &&
-        s.memAvailableMb > 380 &&
-        s.pssSlopeMbPerMin < 3.0f &&
-        s.cpuUsagePct < 60.0f &&
-        s.socTempCelsius < 68.0f &&
-        (s.cdnTtfbMs < 600 || s.bufferDurationMs >= 8000) &&
-        s.hdcpConnectedLevel != 1 &&
-        s.droppedVideoFrames <= 3) {
-        s.anomalyScore = 0.08f;
-        s.abrStallRisk5s = 0.06f;
-        s.rootCauseCode = static_cast<int32_t>(RootCauseCode::NOMINAL);
-        s.suppressedCount = ++suppressedCount_;
-        auto t1 = std::chrono::steady_clock::now();
-        s.inferenceLatencyUs = std::max(
-            1, static_cast<int32_t>(std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count()));
-        return;
+    float curBufMs = s.bufferDurationMs > 0 ? static_cast<float>(s.bufferDurationMs) : 12000.0f;
+    float bufferDrainMsPerSec = 0.0f;
+    float ttfbSurgeMs = 0.0f;
+    if (!hasPrevTick_) {
+        prevBufferMs_ = static_cast<int32_t>(curBufMs);
+        ttfbEwmaMs_ = static_cast<float>(std::max(15, s.cdnTtfbMs));
+        prevCumulativeDrops_ = s.droppedVideoFrames;
+        dropRateWindow_ = static_cast<float>(std::clamp(s.droppedVideoFrames, 0, 15));
+        hasPrevTick_ = true;
+    } else {
+        float rawDrain = static_cast<float>(prevBufferMs_) - curBufMs;
+        bufferDrainMsPerSec = std::clamp(rawDrain, 0.0f, 3000.0f);
+        prevBufferMs_ = static_cast<int32_t>(curBufMs);
+
+        float curTtfb = static_cast<float>(std::max(1, s.cdnTtfbMs));
+        ttfbSurgeMs = std::max(0.0f, curTtfb - ttfbEwmaMs_);
+        ttfbEwmaMs_ = 0.80f * ttfbEwmaMs_ + 0.20f * curTtfb;
+
+        int32_t deltaDrops = (s.droppedVideoFrames >= prevCumulativeDrops_)
+            ? (s.droppedVideoFrames - prevCumulativeDrops_)
+            : s.droppedVideoFrames;
+        prevCumulativeDrops_ = s.droppedVideoFrames;
+        dropRateWindow_ = 0.60f * dropRateWindow_ + static_cast<float>(deltaDrops);
     }
 
-    // Stage 2: QAT-Trained INT8 Symmetric Quantized 2-Layer Neural Scorer (ARM NEON SIMD)
-    alignas(16) int8_t xQuant[8];
-    xQuant[0] = quantizeUnit((450.0f - static_cast<float>(s.memAvailableMb)) / 400.0f);
-    xQuant[1] = quantizeUnit(s.pssSlopeMbPerMin / 12.0f);
-    xQuant[2] = quantizeUnit(s.cpuUsagePct / 100.0f);
-    xQuant[3] = quantizeUnit((s.socTempCelsius - 45.0f) / 45.0f);
-    xQuant[4] = quantizeUnit((static_cast<float>(-s.wifiRssiDbm) - 45.0f) / 45.0f);
-    xQuant[5] = quantizeUnit(static_cast<float>(s.cdnTtfbMs) / 800.0f);
-    float bufMs = s.bufferDurationMs > 0 ? static_cast<float>(s.bufferDurationMs) : 12000.0f;
-    xQuant[6] = quantizeUnit((12000.0f - bufMs) / 12000.0f);
-    xQuant[7] = quantizeUnit(static_cast<float>(s.droppedVideoFrames) / 15.0f);
+    // 2. Physics + Temporal 8-Feature Normalization into 64-bit ARM NEON register (int8x8_t)
+    float memScarcity = std::clamp((450.0f - static_cast<float>(s.memAvailableMb)) / 380.0f, 0.0f, 1.0f);
+    float psiStress = std::clamp(s.memoryPsiAvg10 / 15.0f, 0.0f, 1.0f);
+    float x0 = std::max(memScarcity, 0.65f * memScarcity + 0.55f * psiStress);
 
+    float x1 = s.pssSlopeMbPerMin / 12.0f;
+    float x2 = s.cpuUsagePct / 100.0f;
+
+    float thermStress = std::max((s.socTempCelsius - 45.0f) / 42.0f, static_cast<float>(s.thermalStatus) / 4.0f);
+    float hdcpFault = (s.hdcpConnectedLevel == 1 || s.dmesgHdcpErrors > 0) ? 1.0f : 0.0f;
+    float x3 = std::max(thermStress, hdcpFault);
+
+    float rfAtten = std::clamp((static_cast<float>(-s.wifiRssiDbm) - 45.0f) / 45.0f, 0.0f, 1.0f);
+    float gwStress = std::clamp((static_cast<float>(s.gatewayRttMs) - 8.0f) / 160.0f, 0.0f, 1.0f);
+    float x4 = 0.65f * rfAtten + 0.35f * gwStress;
+
+    float x5 = (static_cast<float>(s.cdnTtfbMs) + 0.45f * ttfbSurgeMs) / 800.0f;
+
+    float bufLow = std::clamp((12000.0f - curBufMs) / 12000.0f, 0.0f, 1.0f);
+    float bufDrain = std::clamp(bufferDrainMsPerSec / 2200.0f, 0.0f, 1.0f);
+    float x6 = 0.72f * bufLow + 0.28f * bufDrain;
+
+    float x7 = dropRateWindow_ / 12.0f;
+
+    alignas(16) int8_t xQuant[8] = {
+        quantizeUnit(x0),
+        quantizeUnit(x1),
+        quantizeUnit(x2),
+        quantizeUnit(x3),
+        quantizeUnit(x4),
+        quantizeUnit(x5),
+        quantizeUnit(x6),
+        quantizeUnit(x7)
+    };
+
+    // 3. Pure QAT-Trained INT8 Symmetric Quantized 2-Layer Neural Forward Pass (ARM NEON SIMD)
+    //    Runs on every 1-Hz tick (~5-8 us = 0.0005% CPU) with ZERO post-hoc score overrides!
     alignas(16) int8_t hQuant[16];
     for (int h = 0; h < 16; ++h) {
         int32_t acc = b1_[h] + dotProductInt8x8(w1_[h], xQuant);
@@ -173,29 +220,24 @@ void Int8TinyMlScorer::evaluate(TelemetrySample& s, int32_t faultMask) {
     s.anomalyScore = sigmoid(static_cast<float>(outAcc0) / 8192.0f);
     s.abrStallRisk5s = sigmoid(static_cast<float>(outAcc1) / 8192.0f);
 
-    // On-Box Multi-Domain Root-Cause Classifier
-    if (s.hdcpConnectedLevel == 1 || s.dmesgHdcpErrors > 0) {
-        s.rootCauseCode = static_cast<int32_t>(RootCauseCode::HDMI_HDCP_HANDSHAKE_FAULT);
-        s.anomalyScore = std::max(s.anomalyScore, 0.91f);
-    } else if (s.socTempCelsius >= 78.0f || s.thermalStatus >= 3) {
-        s.rootCauseCode = static_cast<int32_t>(RootCauseCode::SOC_THERMAL_THROTTLE);
-        s.anomalyScore = std::max(s.anomalyScore, 0.88f);
-    } else if (s.wifiRssiDbm <= -72 && s.gatewayRttMs >= 80) {
-        s.rootCauseCode = static_cast<int32_t>(RootCauseCode::HOME_WIFI_INTERFERENCE);
-        s.abrStallRisk5s = std::max(s.abrStallRisk5s, 0.89f);
-    } else if (s.cdnTtfbMs >= 650 && s.bufferDurationMs < 8000 && s.gatewayRttMs < 30) {
-        s.rootCauseCode = static_cast<int32_t>(RootCauseCode::CDN_OR_DRM_DEGRADATION);
-        s.abrStallRisk5s = std::max(s.abrStallRisk5s, 0.83f);
-    } else if (s.memAvailableMb < 220 || (s.pssSlopeMbPerMin >= 10.0f && s.memAvailableMb < 620) || (faultMask & 2)) {
-        s.rootCauseCode = static_cast<int32_t>(RootCauseCode::MEMORY_LEAK_PRESSURE);
-        s.anomalyScore = std::max(s.anomalyScore, 0.87f);
-    } else {
+    // 4. Domain Root-Cause Attribution (ONLY classifies when neural heads actually fire; NEVER alters scores!)
+    if (s.anomalyScore < 0.75f && s.abrStallRisk5s < 0.75f) {
         s.rootCauseCode = static_cast<int32_t>(RootCauseCode::NOMINAL);
+        ++suppressedCount_;
+    } else if (s.anomalyScore >= 0.75f && hdcpFault >= 0.5f) {
+        s.rootCauseCode = static_cast<int32_t>(RootCauseCode::HDMI_HDCP_HANDSHAKE_FAULT);
+    } else if (s.anomalyScore >= 0.75f && thermStress >= 0.70f) {
+        s.rootCauseCode = static_cast<int32_t>(RootCauseCode::SOC_THERMAL_THROTTLE);
+    } else if (s.anomalyScore >= 0.75f && (x0 >= 0.45f || x1 >= 0.45f)) {
+        s.rootCauseCode = static_cast<int32_t>(RootCauseCode::MEMORY_LEAK_PRESSURE);
+    } else if (s.abrStallRisk5s >= 0.75f && x4 >= 0.40f) {
+        s.rootCauseCode = static_cast<int32_t>(RootCauseCode::HOME_WIFI_INTERFERENCE);
+    } else if (s.abrStallRisk5s >= 0.75f) {
+        s.rootCauseCode = static_cast<int32_t>(RootCauseCode::CDN_OR_DRM_DEGRADATION);
+    } else {
+        s.rootCauseCode = static_cast<int32_t>(RootCauseCode::MEMORY_LEAK_PRESSURE);
     }
 
-    if (s.anomalyScore < 0.75f && s.abrStallRisk5s < 0.75f) {
-        ++suppressedCount_;
-    }
     s.suppressedCount = suppressedCount_;
 
     auto t1 = std::chrono::steady_clock::now();
