@@ -8,3 +8,8 @@ local.properties
 *.apk
 *.aar
 *.perfetto-trace
+
+*.obj
+*.exe
+__pycache__/
+*.pyc
