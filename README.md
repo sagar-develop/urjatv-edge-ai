@@ -260,6 +260,8 @@ class TvPlayerActivity : ComponentActivity() {
 
 ## Architecture Overview
 
+![UrjaTV-EdgeAI 236-Byte C++17 ARM NEON INT8 Neural Architecture](docs/screenshots/00_neon_int8_neural_architecture.png)
+
 ```text
 [ LINUX KERNEL (/proc/meminfo · /proc/pressure/memory PSI · /dev/cpuset/top-app · /proc/<pid>/smaps_rollup · /sys/class/thermal · /dev/kmsg) ]
          │
