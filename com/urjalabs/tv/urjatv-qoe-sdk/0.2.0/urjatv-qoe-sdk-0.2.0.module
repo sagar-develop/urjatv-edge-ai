@@ -1,0 +1,166 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "com.urjalabs.tv",
+    "module": "urjatv-qoe-sdk",
+    "version": "0.2.0",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "9.6.0"
+    }
+  },
+  "variants": [
+    {
+      "name": "releaseVariantReleaseApiPublication",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-api"
+      },
+      "dependencies": [
+        {
+          "group": "androidx.media3",
+          "module": "media3-exoplayer",
+          "version": {
+            "requires": "1.4.1"
+          }
+        },
+        {
+          "group": "androidx.media3",
+          "module": "media3-datasource",
+          "version": {
+            "requires": "1.4.1"
+          }
+        },
+        {
+          "group": "androidx.media3",
+          "module": "media3-exoplayer-hls",
+          "version": {
+            "requires": "1.4.1"
+          }
+        },
+        {
+          "group": "androidx.media3",
+          "module": "media3-common",
+          "version": {
+            "requires": "1.4.1"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.0.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "urjatv-qoe-sdk-0.2.0.aar",
+          "url": "urjatv-qoe-sdk-0.2.0.aar",
+          "size": 593215,
+          "sha512": "b27bac53c9bb50c8d7225913f31ea42230f1498a572d331508ee34f03ef619507fc1346c76bd70f9a7963c7e223e1ec5054ce4e38b48571362e145cadbfd680d",
+          "sha256": "51930ef41d7d1a2989b32a3f180804251d76d0d784605658a0d0bb6a2fd3eb58",
+          "sha1": "dda16cdfcf2f7b4629687adf07e48b801f329721",
+          "md5": "7ab0610c6e4b3758bf450b0591964d32"
+        }
+      ]
+    },
+    {
+      "name": "releaseVariantReleaseRuntimePublication",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-runtime"
+      },
+      "dependencies": [
+        {
+          "group": "androidx.core",
+          "module": "core-ktx",
+          "version": {
+            "requires": "1.13.1"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlinx",
+          "module": "kotlinx-coroutines-android",
+          "version": {
+            "requires": "1.8.1"
+          }
+        },
+        {
+          "group": "androidx.media3",
+          "module": "media3-exoplayer",
+          "version": {
+            "requires": "1.4.1"
+          }
+        },
+        {
+          "group": "androidx.media3",
+          "module": "media3-datasource",
+          "version": {
+            "requires": "1.4.1"
+          }
+        },
+        {
+          "group": "androidx.media3",
+          "module": "media3-exoplayer-hls",
+          "version": {
+            "requires": "1.4.1"
+          }
+        },
+        {
+          "group": "androidx.media3",
+          "module": "media3-common",
+          "version": {
+            "requires": "1.4.1"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.0.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "urjatv-qoe-sdk-0.2.0.aar",
+          "url": "urjatv-qoe-sdk-0.2.0.aar",
+          "size": 593215,
+          "sha512": "b27bac53c9bb50c8d7225913f31ea42230f1498a572d331508ee34f03ef619507fc1346c76bd70f9a7963c7e223e1ec5054ce4e38b48571362e145cadbfd680d",
+          "sha256": "51930ef41d7d1a2989b32a3f180804251d76d0d784605658a0d0bb6a2fd3eb58",
+          "sha1": "dda16cdfcf2f7b4629687adf07e48b801f329721",
+          "md5": "7ab0610c6e4b3758bf450b0591964d32"
+        }
+      ]
+    },
+    {
+      "name": "releaseVariantReleaseSourcePublication",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "urjatv-qoe-sdk-0.2.0-sources.jar",
+          "url": "urjatv-qoe-sdk-0.2.0-sources.jar",
+          "size": 20412,
+          "sha512": "8bf0d20475bbd0196958e0617c7798b2ffe09464fea6c6281aa602431f056e32d0822fe51d1a71da17360290c0354d31ce40a76f90a8c0a695404df02e1a43df",
+          "sha256": "b1628cbca1fcdc96b269dc56744d62aba2d497a3566e712e53252e8b3c01412c",
+          "sha1": "a8c4f2206e5d67dac8dd37afe6cf5b28863fbff0",
+          "md5": "fbfaa605c36fb7374c401a74bb696234"
+        }
+      ]
+    }
+  ]
+}
