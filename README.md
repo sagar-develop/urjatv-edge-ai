@@ -8,8 +8,8 @@ Built and hardware-verified on physical **`1.91 GB` RAM Amlogic S905Y5 (`armeabi
 
 ## Verified Hardware Benchmarks (Amlogic S905Y5 · 2 GB RAM Google TV STB)
 
-* **OEM `/vendor` HAL Daemon (`/vendor/bin/hw/urjatvd`, `oom_score_adj = -1000`):** **`3.6 MB` RSS RAM** (`0.18%` system memory) · **`0.5%` total quad-core CPU** (`2.0%` of 1 core).
-* **ARMv7 NEON SIMD `INT8` QAT Neural Inference (`vpaddlq_s16` / `vaddlvq_s16`):** **`5–8 µs`** (`0.005–0.008 ms` per 1-Hz tick, vs. `<2,000 µs` target budget; `FP32`-vs-`INT8` MAE = `0.00019`).
+* **OEM `/vendor` HAL Daemon (`/vendor/bin/hw/urjatvd`, `oom_score_adj = -1000`):** **`3.1 MB` RSS RAM** (`3,144 kB` · `0.16%` system memory) · **`0.5%` total quad-core CPU** (`2.0%` of 1 core).
+* **ARMv7 NEON SIMD `INT8` QAT Neural Inference (`vpaddlq_s16` / `vaddlvq_s16`):** **`6–9 µs`** (`0.006–0.009 ms` per 1-Hz tick, vs. `<2,000 µs` target budget; `FP32`-vs-`INT8` MAE = `0.000199`).
 * **Google VTS Target Suite (`VtsHalUrjaTvTelemetryTargetTest`):** **`[  PASSED  ] 1 test`** — verifies `ServiceManager` VINTF discovery, `PROT_WRITE` `mmap` rejection (`MAP_FAILED`), `PROT_READ` `SeqLock` integrity, and `<2 ms` inference SLA.
 * **Cross-App Live OTT Telemetry:** Tracks active foreground OTT packages (verified live against `com.google.android.youtube.tv` at `131 MB` PSS and `47.3 °C` `soc_thermal`) via O(1) `/dev/cpuset/top-app/cgroup.procs` + `/proc/<pid>/smaps_rollup`.
 * **Flash-Safe Circular SQLite (`WAL`) + Binary OTLP `Protobuf`:** **`353`-byte** binary OpenTelemetry `ExportMetricsServiceRequest` payloads persisted into a bounded 500-slot `SQLite WAL` ring (`90%+` routine nominal heartbeats suppressed).
@@ -26,37 +26,37 @@ Built and hardware-verified on physical **`1.91 GB` RAM Amlogic S905Y5 (`armeabi
 
 ---
 
-## Live 1080p Google TV Hardware Screenshots (`c2.amlogic.avc.decoder`)
+## Live 1080p Google TV Hardware Screenshots (`c2.amlogic.avc.decoder` · `v0.2.0`)
 
-### 1. Nominal Baseline (`[OEM /vendor HAL]` Zero-Copy `ashmem` Bound, `5 µs` NEON INT8)
+### 1. Nominal Baseline (`[OEM /vendor HAL]` Zero-Copy `ashmem` Bound, `9 µs` Pure NEON INT8, `0.01 / 0.01`)
 ![Nominal OEM HAL Baseline](docs/screenshots/01_nominal_oem_hal.png)
 
 ### 2. Preemptive Media3 ABR (`HOME_WIFI_INTERFERENCE` · Stall Risk `0.97` -> Clamped to `950 kbps` 5.2s Ahead of Stall)
 ![Wi-Fi Jitter Preemptive ABR](docs/screenshots/02_wifi_preemptive_abr.png)
 
-### 3. Memory Leak Trajectory & Preemptive Self-Healing (`MEMORY_LEAK_PRESSURE` · Anomaly `0.87` Before `lmkd`)
-![RAM Leak Preemptive Self-Heal](docs/screenshots/03_ram_leak_self_heal.png)
+### 3. Linux PSI (`11.55%`) & `UrjaLoadControl` DRAM Buffer Shed (`40.3 MB -> 6.6 MB`, `ABR UNRESTRICTED 6221 kbps`)
+![Linux PSI & UrjaLoadControl DRAM Shed](docs/screenshots/03_ram_leak_self_heal.png)
 
-### 4. HDMI / HDCP Link Drop Detection (`HDMI_HDCP_HANDSHAKE_FAULT` · Anomaly `0.91`)
+### 4. Disentangled HDMI / HDCP Link Drop (`HDMI_HDCP_HANDSHAKE_FAULT` · Anomaly `0.98`, Stall Risk `0.01` — No False ABR Clamp)
 ![HDMI HDCP Link Fault](docs/screenshots/04_hdmi_hdcp_fault.png)
 
-### 5. Closed-Cabinet SoC Thermal Throttling (`SOC_THERMAL_THROTTLE` at `83.5 °C`)
+### 5. Closed-Cabinet SoC Thermal + `Codec2` Decode Overload (`83.5 °C` · `374` Drops · Both Heads `0.97 / 0.99` -> `950 kbps` Cap)
 ![SoC Thermal Throttle](docs/screenshots/05_soc_thermal_throttle.png)
 
-### 6. Automatic High-Bitrate Recovery (`NOMINAL` Restored · `ABR UNRESTRICTED 6221 kbps`)
-![Automatic High-Bitrate Recovery](docs/screenshots/06_nominal_recovered.png)
+### 6. Real DRAM Stress Hard-Negative Proof (`faultMask = 0` · `+384 MB/min` PSS with `646 MB` Free & `0% PSI` -> Calm `0.02 / 0.01`)
+![Real DRAM Hard-Negative Immunity](docs/screenshots/06_nominal_recovered.png)
 
 ---
 
 ## Integrating `urjatv-qoe-sdk` Into Your Android TV / Media3 App
 
-`com.urjalabs.tv:urjatv-qoe-sdk:0.1.0` is released directly on GitHub (`v0.1.0` Release + GitHub-hosted Maven repository) for any Android TV / Google TV project (`minSdk >= 29`).
+`com.urjalabs.tv:urjatv-qoe-sdk:0.2.0` is released directly on GitHub (`v0.2.0` Release + GitHub-hosted Maven repository) for any Android TV / Google TV project (`minSdk >= 29`).
 
 > **Zero Model Setup Required:** The QAT-trained `INT8` neural network weights (`236` bytes) and C++17 NEON/SSE inference engine (`liburjatv_jni.so` for `armeabi-v7a`, `arm64-v8a`, `x86`, and `x86_64`), Android manifest `:urjatvd` fallback service declaration, and R8 `consumer-rules.pro` rules are **automatically merged** into your APK from the SDK—no external `.tflite` asset files, no NDK setup, and no manual `AndroidManifest.xml` edits are needed.
 
 ### Option A: Direct GitHub Maven Dependency (Recommended — 30 Seconds, No Clone Needed)
 
-Resolves the precompiled `.aar` (`~567 KB`), `.pom` (transitive Media3 & Coroutines dependencies), and `-sources.jar` (Android Studio KDoc & Jump-to-Source) directly over HTTPS:
+Resolves the precompiled `.aar`, `.pom` (transitive Media3 & Coroutines dependencies), and `-sources.jar` (Android Studio KDoc & Jump-to-Source) directly over HTTPS:
 
 **Step 1 — Add the GitHub Maven repository to your app's `settings.gradle.kts`:**
 ```kotlin
@@ -73,23 +73,24 @@ dependencyResolutionManagement {
 **Step 2 — Add the dependency in your app module's `build.gradle.kts`:**
 ```kotlin
 dependencies {
-    implementation("com.urjalabs.tv:urjatv-qoe-sdk:0.1.0")
+    implementation("com.urjalabs.tv:urjatv-qoe-sdk:0.2.0")
 }
 ```
 
-### Option B: Download Prebuilt `.aar` or Demo `.apk` from GitHub Releases (`v0.1.0`)
+### Option B: Download Prebuilt `.aar` or Demo `.apk` from GitHub Releases (`v0.2.0`)
 
-Download precompiled artifacts directly from **[GitHub Release `v0.1.0`](https://github.com/sagar-develop/urjatv-edge-ai/releases/tag/v0.1.0)**:
-* **`app-tv-console-v0.1.0-debug.apk`** — Ready-to-install 16:9 Google TV Mission-Control & HLS Player demo (`adb install -r app-tv-console-v0.1.0-debug.apk`).
-* **`urjatv-qoe-sdk-0.1.0.aar`** — Drop into `app/libs/` for air-gapped CI environments (declare alongside Media3 & Coroutines in `app/build.gradle.kts`):
+Download precompiled artifacts directly from **[GitHub Release `v0.2.0`](https://github.com/sagar-develop/urjatv-edge-ai/releases/tag/v0.2.0)**:
+* **`app-tv-console-v0.2.0-debug.apk`** — Ready-to-install 16:9 Google TV Mission-Control & HLS Player demo (`adb install -r app-tv-console-v0.2.0-debug.apk`).
+* **`urjatv-qoe-sdk-0.2.0.aar`** — Drop into `app/libs/` for air-gapped CI environments (declare alongside Media3 & Coroutines in `app/build.gradle.kts`):
 ```kotlin
 dependencies {
-    implementation(files("libs/urjatv-qoe-sdk-0.1.0.aar"))
+    implementation(files("libs/urjatv-qoe-sdk-0.2.0.aar"))
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
-    implementation("androidx.media3:media3-exoplayer:1.5.1")
-    implementation("androidx.media3:media3-hls:1.5.1")
-    implementation("androidx.media3:media3-common:1.5.1")
+    implementation("androidx.media3:media3-exoplayer:1.4.1")
+    implementation("androidx.media3:media3-datasource:1.4.1")
+    implementation("androidx.media3:media3-hls:1.4.1")
+    implementation("androidx.media3:media3-common:1.4.1")
 }
 ```
 
@@ -103,7 +104,7 @@ cd urjatv-edge-ai
 ```
 Then add `mavenLocal()` to `settings.gradle.kts` (or use `includeBuild("../urjatv-edge-ai")` for live composite builds).
 
-*(JitPack is also supported via `jitpack.yml`: add `maven { url = uri("https://jitpack.io") }` and `implementation("com.github.sagar-develop:urjatv-edge-ai:v0.1.0")`.)*
+*(JitPack is also supported via `jitpack.yml`: add `maven { url = uri("https://jitpack.io") }` and `implementation("com.github.sagar-develop:urjatv-edge-ai:v0.2.0")`.)*
 
 ---
 
@@ -260,22 +261,21 @@ class TvPlayerActivity : ComponentActivity() {
 ## Architecture Overview
 
 ```text
-[ LINUX KERNEL (/proc/meminfo · /dev/cpuset/top-app · /proc/<pid>/smaps_rollup · /sys/class/thermal · /dev/kmsg) ]
+[ LINUX KERNEL (/proc/meminfo · /proc/pressure/memory PSI · /dev/cpuset/top-app · /proc/<pid>/smaps_rollup · /sys/class/thermal · /dev/kmsg) ]
          │
          ▼  1 Hz C++17 Collector (core-cpp/)
 [ OUT-OF-PROCESS TELEMETRY DAEMON ]
-  • AOSP Firmware Mode: /vendor/bin/hw/urjatvd (Treble LL-NDK + init.rc + VINTF + Enforcing SELinux)
+  • AOSP Firmware Mode: /vendor/bin/hw/urjatvd (Treble LL-NDK + init.rc + VINTF + Enforcing SELinux, 3.1 MB RSS)
   • Standalone SDK Mode: :urjatvd isolated service process (automatic fallback on retail TVs)
-  • Zero-Copy IPC: 60-slot /dev/ashmem ring (5,584 B, ASHMEM_SET_PROT_MASK PROT_READ + lock-free SeqLock)
-  • INT8 Quantized Scorer: Stage-1 deadband + Stage-2 ARM NEON SIMD INT8 QAT neural scorer (5–8 µs)
+  • Zero-Copy IPC: 60-slot /dev/ashmem ring (5,824 B, ASHMEM_SET_PROT_MASK PROT_READ + lock-free SeqLock)
+  • Pure INT8 Neural Scorer: 236-byte ARM NEON SIMD INT8 QAT MLP (6–9 µs, 0 heuristic overrides) + OTLP/SQLite deadband
          │
          ▼  Binder Stable AIDL (vendor.urjalabs.tv.telemetry.ITvTelemetry/default)
 [ URJATV QOE SDK (urjatv-qoe-sdk/) & SYSTEM DIAGNOSTICS AGENT ]
   1. Auto-Discovery: Connects to /vendor/bin/hw/urjatvd via libbinder_ndk when present; falls back to :urjatvd.
-  2. Preemptive Media3 / ExoPlayer ABR: Clamps TrackSelectionParameters 4–5s ahead of stall.
-  3. Preemptive Self-Healing: Trims caches before Android lmkd evicts foreground playback & auto-heals stream drops.
-  4. On-Box Root-Cause Classifier: Separates Home Wi-Fi RF vs. HDMI/HDCP link drop vs.
-     SoC thermal throttling vs. memory leak slope vs. WAN CDN/DRM degradation.
+  2. Preemptive Media3 / ExoPlayer ABR: Clamps TrackSelectionParameters 4–5s ahead of stall or thermal Codec2 drops.
+  3. Physical DRAM Shedding (UrjaLoadControl): Drops forward buffer 50s -> 10s + DefaultAllocator.trim() before lmkd.
+  4. Real Network Sensors: UrjaTransferListener HTTP TTFB + 1-hop local router TCP handshake RTT.
   5. Main-Thread Callbacks & OTLP Protobuf: UrjaQoEListener + 500-slot SQLite WAL ring (353B binary OTLP).
 ```
 
@@ -283,26 +283,26 @@ class TvPlayerActivity : ComponentActivity() {
 
 ## Quantization-Aware Training (`QAT`) & OTA Model Weights (`ml-training/`)
 
-Rather than bundling a heavy `4–12 MB` TFLite runtime on `2 GB` RAM Set-Top Boxes, `UrjaTV-EdgeAI` trains a 2-layer Multi-Task Neural Network (`8 -> 16 [ReLU] -> 2 [Sigmoid]`) in Python using **Quantization-Aware Training (`QAT`)** with a **Straight-Through Estimator (`STE`)** for symmetric `INT8` fake-quantization during forward propagation:
+Rather than bundling a heavy `4–12 MB` TFLite runtime on `2 GB` RAM Set-Top Boxes, `UrjaTV-EdgeAI` trains a 2-layer Multi-Task Neural Network (`8 -> 16 [ReLU1] -> 2 [Sigmoid]`) in Python using **Quantization-Aware Training (`QAT`)** with a **Straight-Through Estimator (`STE`)** for symmetric `INT8` fake-quantization during forward propagation:
 
-* **Disentangled Dual Heads:** Separates **Head 0 (`anomalyScore`)** (Linux kernel memory leak slope, HDMI/HDCP link drop, SoC thermal throttling) from **Head 1 (`abrStallRisk5s`)** (Wi-Fi RSSI/gateway jitter, WAN CDN TTFB spike, buffer drain).
-* **Verified Hold-Out Accuracy (`3,000` test samples):**
-  * `System Anomaly` Head: **`F1 = 0.9994`** (`ROC-AUC = 1.0000`)
-  * `5s Stall Risk` Head: **`F1 = 0.9988`** (`ROC-AUC = 1.0000`)
-  * `FP32` vs. C++17 `INT8` Quantization Mean Absolute Error: **`0.00019`**
+* **Disentangled Dual Heads:** Separates **Head 0 (`anomalyScore`)** (Linux PSI + PSS memory leak slope, HDMI/HDCP link drop, SoC thermal throttling) from **Head 1 (`abrStallRisk5s`)** (Wi-Fi RSSI/gateway TCP jitter, WAN CDN TTFB surge, buffer drain velocity, and thermal `Codec2` decode overload).
+* **Verified Hold-Out Accuracy (`4,000` test trajectories across `10` dynamical regimes):**
+  * `System Anomaly` Head: **`F1 = 0.9992`** (`ROC-AUC = 1.0000`, `FPR = 0.036%`)
+  * `5s Stall Risk` Head: **`F1 = 1.0000`** (`ROC-AUC = 1.0000`, `FPR = 0.000%`)
+  * `FP32` vs. C++17 `INT8` Quantization Mean Absolute Error: **`0.000199`**
 * **Retrain & Export Weights (`236` Bytes):**
 ```bash
 python ml-training/train_quantize_qoe_mlp.py
 ```
 This regenerates:
 1. `core-cpp/include/urjatv/GeneratedInt8Weights.h` — Baked directly into `liburjatv_jni.so` and `/vendor/bin/hw/urjatvd` at compile time.
-2. `ml-training/artifacts/urjatv_qoe_int8_v1.bin` (`236` bytes, `UW01` header) — Can be fetched from your CDN and hot-swapped at runtime via `monitor.loadCustomModelWeights(bytes)` without an APK update.
+2. `ml-training/artifacts/urjatv_qoe_int8_v2.bin` (`236` bytes, `UW01` header) — Can be fetched from your CDN and hot-swapped at runtime via `monitor.loadCustomModelWeights(bytes)` without an APK update.
 
 ---
 
 ## Repository Modules & Full AOSP Firmware Integration
 
-* **`ml-training/`** — Python `QAT` + `STE` neural training pipeline (`train_quantize_qoe_mlp.py`), `236`-byte binary weight artifact (`urjatv_qoe_int8_v1.bin`), and hold-out benchmark report (`training_metrics_report.json`).
+* **`ml-training/`** — Python `QAT` + `STE` neural training pipeline (`train_quantize_qoe_mlp.py`), `236`-byte binary weight artifact (`urjatv_qoe_int8_v2.bin`), and hold-out benchmark report (`training_metrics_report.json`).
 * **`core-cpp/`** — Shared C++17 engine (`SharedRingBuffer.h` lock-free `SeqLock`, `LinuxKernelSampler.cpp`, `Int8TinyMlScorer.cpp` with AArch64 & ARMv7 NEON intrinsics + OTA weight loader, and zero-dependency `OtlpWireEncoder.cpp`). Ships with **both** `Android.bp` and `CMakeLists.txt`.
 * **`aosp-oem/`** — Drop-in AOSP `/vendor` module (`vendor.urjalabs.tv.telemetry` `@VintfStability` structured AIDL, Treble LL-NDK `UrjaTvHalDaemon.cpp`, `urjatvd.rc`, `manifest_urjatv.xml`, `Enforcing` `hal_urjatv_telemetry.te` SELinux policy, and `VtsHalUrjaTvTelemetryTargetTest.cpp` `GTest` suite).
 * **`urjatv-qoe-sdk/`** — Embeddable Kotlin + JNI Android library (`.aar`) with `maven-publish`, `UrjaQoEListener` callbacks, `libbinder_ndk` OEM HAL auto-discovery, `CircularTelemetryStore` (`SQLite WAL`), and `Media3` Preemptive ABR.
